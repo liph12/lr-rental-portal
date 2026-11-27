@@ -1,0 +1,1014 @@
+import { useEffect, useState } from 'react'
+import {
+  Alert,
+  Autocomplete,
+  Box,
+  Button,
+  CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  LinearProgress,
+  MenuItem,
+  Tab,
+  Tabs,
+  TextField,
+  Typography,
+} from '@mui/material'
+import CloudUploadOutlinedIcon from '@mui/icons-material/CloudUploadOutlined'
+import { getDefaultUserRoute } from '../lib/auth'
+import { sendAppreciation, sendRentalCertificate } from '../lib/mail'
+import CommissionSlip from '../components/CommissionSlip'
+import { COUNTRIES, DEFAULT_COUNTRY } from '../lib/countries'
+import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined'
+import ArrowBackIcon from '@mui/icons-material/ArrowBack'
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
+import {
+  describeRentedRequest,
+  describeRequest,
+  fetchCommSlip,
+  certificateIds,
+  fetchCommSlips,
+  markPropertyRented,
+  storeSale,
+  type SaleFields,
+  type Slip,
+} from '../lib/api'
+
+const FIELDS = [
+  // Sales details
+  'agentName', 'propertyType', 'unitType', 'size', 'commission',
+  'reservationDate', 'startDate', 'endDate', 'remarks', 'commissionStatus',
+  'unitNo', 'rate', 'partnerAgent', 'propertyAddress',
+  // Client details
+  'firstName', 'middleName', 'lastName', 'email', 'birthdate', 'address',
+  'gender', 'mobile', 'country',
+  // Tenant details (listing-agent slips carry both an owner and a tenant)
+  'tFirstName', 'tMiddleName', 'tLastName', 'tEmail', 'tBirthdate', 'tAddress',
+  'tGender', 'tMobile', 'tCountry',
+] as const
+type Key = (typeof FIELDS)[number]
+type FormState = Record<Key, string>
+
+const emptyForm = (): FormState => ({
+  ...(Object.fromEntries(FIELDS.map((k) => [k, ''])) as FormState),
+  country: DEFAULT_COUNTRY,
+  tCountry: DEFAULT_COUNTRY,
+})
+
+/** First non-empty value among candidate keys (API field names are unconfirmed). */
+function pick(o: Slip, ...keys: string[]): string {
+  for (const k of keys) {
+    const v = o[k]
+    if (v !== null && v !== undefined && v !== '') return String(v)
+  }
+  return ''
+}
+
+const PROPERTY_TYPES = [
+  { id: '1', name: 'Condominiums', color: '#5FBED7' },
+  { id: '3', name: 'Commercial', color: '#54626F' },
+  { id: '4', name: 'Industrial', color: '#6ADA8E' },
+  { id: '8', name: 'Apartment', color: '#702670' },
+  { id: '9', name: 'Beach House', color: '#D65282' },
+  { id: '10', name: 'House & Lot', color: '#4F42B5' },
+  { id: '11', name: 'Townhouse', color: '#7B4259' },
+  { id: '14', name: 'Lot Only', color: '#F1CC79' },
+  { id: '15', name: 'Farm Land', color: '#01ae01' },
+  { id: '16', name: 'Warehouse', color: '#5FBED7' },
+  { id: '17', name: 'Colombary', color: '#F1CC79' },
+  { id: '18', name: 'Dormitory', color: '#F1CC79' },
+  { id: '19', name: 'Office Space', color: '#54626F' },
+  { id: '20', name: 'Parking', color: '#5FBED7' },
+]
+const CONDO_ID = '1'
+// Unit types only apply to condominiums.
+const CONDO_TYPES = ['Studio', 'Parking', '1 Bedroom', '2 Bedroom', '3 Bedroom', 'Loft', 'Penthouse']
+
+const isTenant = (s: Slip | null) => !!s && s._kind === 'tenant'
+
+/** On a listing-agent slip whose tenant agent is a member (`tenant_agent_kind` = "member"),
+ *  the tenant is handled on that agent's own tenant-agent slip: only the owner is filled in. */
+/**
+ * A collaboration slip whose partner (tenant) agent is NOT a Filipino Homes member
+ * (`tenant_agent_kind` = "other"): they get a Rent.ph Cares Token of Appreciation by email.
+ * (`tenant_agent_kind` is "member", "other" or "none".)
+ */
+const isOtherPartner = (s: Slip | null) =>
+  !!s && !isTenant(s) && pick(s, 'slip_type') === 'collaboration' && pick(s, 'tenant_agent_kind') === 'other'
+
+const hasTenantBlock = (s: Slip | null) =>
+  !!s && !isTenant(s) && pick(s, 'tenant_agent_kind') !== 'member'
+
+/** Label for the person the commission slip is about: the property owner on a listing-agent
+ *  slip, the tenant on a tenant-agent slip. */
+const clientLabel = (s: Slip | null) =>
+  !s ? 'Client' : isTenant(s) ? 'Tenant' : 'Property Owner'
+
+/** Only the fields the slip actually provides; these get locked in the UI. */
+function fromSlip(s: Slip): Partial<FormState> {
+  const tenant = isTenant(s)
+  // The name is a single full-name string; split on the last space (heuristic).
+  const name = (tenant ? pick(s, 'tenant_name') : pick(s, 'owner_name')).trim()
+  const cut = name.lastIndexOf(' ')
+  const all: Partial<FormState> = {
+    // On a tenant-agent slip the agent is the tenant agent and the partner is the listing agent.
+    agentName: tenant ? pick(s, 'tenant_agent_name') : pick(s, 'listing_agent_name'),
+    partnerAgent: tenant ? pick(s, 'listing_agent_name') : pick(s, 'tenant_agent_name'),
+    propertyType: pick(s, 'property_type'),
+    unitType: pick(s, 'property_type') === CONDO_ID ? pick(s, 'property_sub_type') : '',
+    size: pick(s, 'size_sqm'),
+    commission: pick(s, 'amount_received'),
+    reservationDate: pick(s, 'date_reported').slice(0, 10),
+    remarks: pick(s, 'remarks'),
+    rate: pick(s, 'rate_of_rental'),
+    firstName: cut > 0 ? name.slice(0, cut) : name,
+    lastName: cut > 0 ? name.slice(cut + 1) : '',
+    email: tenant ? pick(s, 'tenant_email') : pick(s, 'owner_email'),
+    propertyAddress: pick(s, 'address'),
+  }
+  if (hasTenantBlock(s)) {
+    const tn = pick(s, 'tenant_name').trim()
+    const tc = tn.lastIndexOf(' ')
+    all.tFirstName = tc > 0 ? tn.slice(0, tc) : tn
+    all.tLastName = tc > 0 ? tn.slice(tc + 1) : ''
+    all.tEmail = pick(s, 'tenant_email')
+  }
+  return Object.fromEntries(Object.entries(all).filter(([, v]) => v)) as Partial<FormState>
+}
+
+/**
+ * Deposit slip file URLs. `deposit_slip` may be a list (of URL strings or objects carrying the
+ * URL), a JSON-encoded list, or a single URL string.
+ */
+function depositSlips(s: Slip | null): string[] {
+  let v: unknown = s?.deposit_slip
+  if (typeof v === 'string' && v.trim().startsWith('[')) {
+    try { v = JSON.parse(v) } catch { /* keep as a plain string */ }
+  }
+  const list = Array.isArray(v) ? v : [v]
+  return list
+    .map((x) => {
+      if (typeof x === 'string') return x
+      if (x && typeof x === 'object') {
+        const o = x as Record<string, unknown>
+        const u = o.url ?? o.path ?? o.link ?? o.file ?? o.deposit_slip
+        return typeof u === 'string' ? u : ''
+      }
+      return ''
+    })
+    .map((x) => x.trim())
+    .filter(Boolean)
+}
+
+interface Duration { n: number; unit: 'days' | 'weeks' | 'months' | 'years' }
+
+/** The slip's `duration` + `duration_unit` (e.g. 12 + "months"), or null when missing/unsupported. */
+function parseDuration(s: Slip | null): Duration | null {
+  if (!s) return null
+  const n = Number(pick(s, 'duration'))
+  const u = pick(s, 'duration_unit').trim().toLowerCase().replace(/s$/, '')
+  if (!Number.isFinite(n) || n <= 0 || !['day', 'week', 'month', 'year'].includes(u)) return null
+  return { n, unit: `${u}s` as Duration['unit'] }
+}
+
+const durationText = (d: Duration) => `${d.n} ${d.n === 1 ? d.unit.slice(0, -1) : d.unit}`
+
+/** Start date (YYYY-MM-DD) + duration, as YYYY-MM-DD. Months/years clamp to the month's last day. */
+function addDuration(start: string, d: Duration): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(start)
+  if (!m) return ''
+  const [y, mo, day] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])]
+  let out: Date
+  if (d.unit === 'days' || d.unit === 'weeks') {
+    out = new Date(Date.UTC(y, mo, day + d.n * (d.unit === 'weeks' ? 7 : 1)))
+  } else {
+    const months = mo + d.n * (d.unit === 'years' ? 12 : 1)
+    const lastDay = new Date(Date.UTC(y, months + 1, 0)).getUTCDate()
+    out = new Date(Date.UTC(y, months, Math.min(day, lastDay)))
+  }
+  return out.toISOString().slice(0, 10)
+}
+
+const stepLabels = (who: string, both: boolean) => [
+  'Property & Commission',
+  both ? 'Owner & Tenant Details' : `${who} Details`,
+  'Remittance Slip',
+]
+
+function Stepper({ active, labels }: { active: number; labels: string[] }) {
+  return (
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 5 }}>
+      {labels.map((label, i) => (
+        <Box key={label} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flex: i < labels.length - 1 ? 1 : 'none' }}>
+          <Box sx={{
+            width: 30, height: 30, borderRadius: '50%', flexShrink: 0, display: 'grid', placeItems: 'center',
+            fontSize: 14, fontWeight: 600,
+            bgcolor: i <= active ? 'primary.main' : '#d9dce3', color: i <= active ? '#fff' : '#8a90a0',
+          }}>{i + 1}</Box>
+          <Typography sx={{
+            fontWeight: 500, whiteSpace: 'nowrap', display: { xs: i === active ? 'block' : 'none', md: 'block' },
+            color: i === active ? 'primary.main' : 'text.secondary',
+          }}>{label}</Typography>
+          {i < labels.length - 1 && <Box sx={{ flex: 1, height: 1, bgcolor: '#c9ced8', minWidth: 12 }} />}
+        </Box>
+      ))}
+    </Box>
+  )
+}
+
+function Grid({ children }: { children: React.ReactNode }) {
+  return (
+    <Box sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: '1fr', md: 'repeat(2, 1fr)', lg: 'repeat(3, 1fr)' } }}>
+      {children}
+    </Box>
+  )
+}
+
+const PERSON = ['firstName', 'lastName', 'email', 'birthdate', 'gender', 'mobile', 'country', 'address']
+const tKey = (n: string) => `t${n[0].toUpperCase()}${n.slice(1)}` as Key
+const todayIso = () => new Date().toISOString().slice(0, 10)
+
+/** Member id of the agent a slip row is for (listing agent or tenant agent). */
+const slipAgentId = (s: Slip) => pick(s, isTenant(s) ? 'tenant_agent_memberid' : 'listing_agent_memberid')
+
+/** True when that agent already recorded a sale (a `sales_report` row) from this slip. */
+function hasSalesReport(s: Slip): boolean {
+  const reports = Array.isArray(s.sales_report) ? (s.sales_report as { agentid?: unknown }[]) : []
+  if (!reports.length) return false
+  const mine = slipAgentId(s)
+  return mine ? reports.some((r) => String(r.agentid) === mine) : true
+}
+
+const optKey = (o: Slip) => `${pick(o, '_kind')}:${pick(o, 'serial_no')}`
+
+export default function RentalSaleForm({ token }: { token: string }) {
+  const [slips, setSlips] = useState<Slip[]>([])
+  const [loadingList, setLoadingList] = useState(true)
+  const [loadingSlip, setLoadingSlip] = useState(false)
+  const [error, setError] = useState('')
+  const [selected, setSelected] = useState<Slip | null>(null)
+  const [form, setForm] = useState<FormState>(emptyForm)
+  const [locked, setLocked] = useState<Set<Key>>(new Set())
+  const [step, setStep] = useState(0)
+  const [slipData, setSlipData] = useState<Slip | null>(null)
+  const [attempted, setAttempted] = useState<Set<number>>(new Set())
+  const [upload, setUpload] = useState<{
+    phase: 'saving' | 'updating' | 'done'
+    error: string
+    warning: string
+    request: string
+    json: string
+    rented: string
+    /** Result of emailing the non-member partner agent, when that applies. */
+    mail?: { severity: 'success' | 'warning'; text: string }
+  } | null>(null)
+  const [agentEmail, setAgentEmail] = useState('')
+  const [tab, setTab] = useState(0)
+
+  useEffect(() => {
+    let cancelled = false
+    fetchCommSlips(token)
+      .then((r) => {
+        if (cancelled) return
+        setSlips(r.slips)
+        setAgentEmail(r.agentEmail)
+      })
+      .catch((e: Error) => !cancelled && setError(`Could not load commission slips: ${e.message}`))
+      .finally(() => !cancelled && setLoadingList(false))
+    return () => { cancelled = true }
+  }, [token])
+
+  async function onSelect(slip: Slip | null) {
+    setSelected(slip)
+    setSlipData(slip)
+    setError('')
+    if (!slip) {
+      setForm(emptyForm())
+      return setLocked(new Set())
+    }
+    const apply = (src: Slip) => {
+      const filled = fromSlip(src)
+      setForm({ ...emptyForm(), ...filled })
+      setLocked(new Set(Object.keys(filled) as Key[]))
+    }
+    const serial = pick(slip, 'serial_no')
+    apply(slip) // prefill from list row while the detail loads
+    setLoadingSlip(true)
+    try {
+      const detail = await fetchCommSlip(serial, token)
+      apply({ ...slip, ...detail })
+      setSlipData({ ...slip, ...detail })
+    } catch (e) {
+      setError(`Could not load slip ${serial}: ${(e as Error).message}`)
+    } finally {
+      setLoadingSlip(false)
+    }
+  }
+
+  const NUMERIC: Key[] = ['size', 'commission', 'rate']
+  const withCommas = (v: string) => {
+    const [int, dec] = v.split('.')
+    return int.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (dec !== undefined ? `.${dec}` : '')
+  }
+  const bind = (k: Key, label: string, extra: object = {}) => {
+    const isLocked = locked.has(k) || (k === 'endDate' && !!duration)
+    const msg = errs[k]
+    return (
+      <Box>
+        <Typography sx={{ fontSize: 14, fontWeight: 500, mb: 0.75 }}>
+          {label}
+          {required.includes(k) && <Box component="span" sx={{ color: '#f28b30' }}> *</Box>}
+        </Typography>
+        <TextField
+          variant="filled"
+          hiddenLabel
+          fullWidth
+          autoComplete="nope"
+          value={NUMERIC.includes(k) ? withCommas(form[k]) : form[k]}
+          onChange={(e) => {
+            let v = e.target.value
+            if (NUMERIC.includes(k)) {
+              v = v.replace(/[^\d.]/g, '')
+              const i = v.indexOf('.')
+              if (i >= 0) v = v.slice(0, i + 1) + v.slice(i + 1).replace(/\./g, '')
+            }
+            setForm((f) => ({ ...f, [k]: v }))
+          }}
+          error={!!msg}
+          helperText={msg ?? (isLocked ? 'Auto-filled from slip' : undefined)}
+          slotProps={{
+            input: { readOnly: isLocked, disableUnderline: true },
+            htmlInput: NUMERIC.includes(k) ? { inputMode: 'decimal' } : undefined,
+          }}
+          sx={{
+            '& .MuiFilledInput-root': {
+              borderRadius: 2, bgcolor: isLocked ? '#e1e4ea' : '#eceef3',
+              '&:hover, &.Mui-focused': { bgcolor: isLocked ? '#e1e4ea' : '#e6e9f0' },
+              '&.Mui-focused': { boxShadow: isLocked ? 'none' : '0 0 0 2px rgba(13,59,158,.35)' },
+              ...(msg ? { bgcolor: '#fff1e2', boxShadow: '0 0 0 2px #f28b30', '&:hover, &.Mui-focused': { bgcolor: '#fff1e2' } } : {}),
+            },
+            '& .MuiFilledInput-input': { py: 1.5, color: isLocked ? 'text.secondary' : 'text.primary' },
+            '& .MuiFormHelperText-root': { color: msg ? '#c2610a' : 'text.disabled', ml: 0 },
+          }}
+          {...extra}
+        />
+      </Box>
+    )
+  }
+
+  /** Searchable country dropdown (Philippines by default; see EXCLUDED_COUNTRIES). */
+  const nationality = (k: Key, label: string) => {
+    const msg = errs[k]
+    return (
+      <Box>
+        <Typography sx={{ fontSize: 14, fontWeight: 500, mb: 0.75 }}>
+          {label}
+          {required.includes(k) && <Box component="span" sx={{ color: '#f28b30' }}> *</Box>}
+        </Typography>
+        <Autocomplete
+          options={COUNTRIES}
+          value={form[k] || null}
+          onChange={(_, v) => setForm((f) => ({ ...f, [k]: v ?? '' }))}
+          renderInput={(params) => (
+            <TextField
+              {...params}
+              variant="filled"
+              hiddenLabel
+              placeholder="Search nationality"
+              error={!!msg}
+              helperText={msg}
+              slotProps={{
+                input: { ...params.InputProps, disableUnderline: true },
+                // Chrome ignores autocomplete="off" on fields it detects as "country"; an
+                // unrecognised token and a neutral name keep its saved-address popup away.
+                htmlInput: { ...params.inputProps, autoComplete: 'nope', name: 'nat-search' },
+              }}
+              sx={{
+                '& .MuiFilledInput-root': {
+                  borderRadius: 2, bgcolor: '#eceef3',
+                  ...(msg ? { bgcolor: '#fff1e2', boxShadow: '0 0 0 2px #f28b30' } : {}),
+                },
+                '& .MuiFormHelperText-root': { ml: 0, color: msg ? '#c2610a' : undefined },
+              }}
+            />
+          )}
+        />
+      </Box>
+    )
+  }
+
+  /** Client fields for one person; `t` selects the tenant key set on listing-agent slips. */
+  const person = (label: string, t: boolean) => {
+    const f = (name: string) => (t ? `t${name[0].toUpperCase()}${name.slice(1)}` : name) as Key
+    return (
+      <Box sx={{ display: 'grid', gap: 3 }}>
+        {both && (
+          <Typography sx={{ fontWeight: 700, fontSize: 18 }}>{label} Details</Typography>
+        )}
+        <Grid>
+          {bind(f('firstName'), `${label} First Name`)}
+          {bind(f('middleName'), `${label} Middle Name`)}
+          {bind(f('lastName'), `${label} Last Name`)}
+          {bind(f('email'), `${label} Email`, { type: 'email' })}
+          {bind(f('mobile'), `${label} Mobile`)}
+          {bind(f('birthdate'), `${label} Birthdate`, {
+            type: 'date',
+            slotProps: {
+              input: { readOnly: locked.has(f('birthdate')), disableUnderline: true },
+              htmlInput: { max: new Date().toISOString().slice(0, 10) },
+            },
+          })}
+          {bind(f('gender'), `${label} Gender`, {
+            select: true,
+            children: ['Male', 'Female', 'Prefer not to say'].map((g) => <MenuItem key={g} value={g}>{g}</MenuItem>),
+          })}
+          {nationality(f('country'), `${label} Nationality`)}
+        </Grid>
+        {bind(f('address'), `${label} Address`, { multiline: true, minRows: 3 })}
+      </Box>
+    )
+  }
+
+  const who = clientLabel(selected)
+  const both = hasTenantBlock(selected)
+  const steps = stepLabels(who, both)
+  const last = step === steps.length - 1
+  const shown = upload ? [upload.request, upload.json, upload.rented][tab] ?? '' : ''
+  const condo = form.propertyType === CONDO_ID
+  const duration = parseDuration(slipData)
+
+  /** Required fields per step. Hidden fields (unit type for non-condos, tenant block) are skipped;
+   *  only remarks and the middle names are optional. */
+  const requiredFor = (n: number): Key[] =>
+    n === 0
+      ? ['agentName', 'propertyType', ...(condo ? ['unitType' as Key] : []), 'size', 'unitNo', 'rate',
+         'commission', 'reservationDate', 'startDate', 'endDate', 'commissionStatus', 'propertyAddress']
+      : n === 1
+        ? [...(PERSON as Key[]), ...(both ? PERSON.map(tKey) : [])]
+        : []
+
+  function fieldError(k: Key): string {
+    const v = form[k].trim()
+    if (!v) return 'This field is required'
+    if ((k === 'email' || k === 'tEmail') && !/^\S+@\S+\.\S+$/.test(v)) return 'Enter a valid email address'
+    if ((k === 'mobile' || k === 'tMobile') && v.replace(/\D/g, '').length < 7) return 'Enter a valid mobile number'
+    if ((k === 'birthdate' || k === 'tBirthdate') && v > todayIso()) return 'Birthdate cannot be in the future'
+    if (k === 'endDate' && form.startDate && v < form.startDate) return 'End date must be on or after the start date'
+    return ''
+  }
+
+  const errorsFor = (n: number): Record<string, string> => {
+    const out: Record<string, string> = {}
+    for (const k of requiredFor(n)) {
+      const m = fieldError(k)
+      if (m) out[k] = m
+    }
+    if (n === 0 && !selected) out.slip = 'Select a property code'
+    return out
+  }
+  const required = requiredFor(step)
+  const errs = attempted.has(step) ? errorsFor(step) : {}
+
+  /** After the errors render, bring the first highlighted field into view. */
+  function showFirstError() {
+    setTimeout(() => {
+      document.querySelector('.Mui-error')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 50)
+  }
+
+  function next() {
+    if (Object.keys(errorsFor(step)).length) {
+      setAttempted((a) => new Set(a).add(step))
+      return showFirstError()
+    }
+    setStep((s) => s + 1)
+  }
+
+  function buildFields(): SaleFields {
+    const tenantSlip = isTenant(selected)
+    const slip = selected ?? {}
+    const fields: SaleFields = {
+      // Database auto-increment id of the remittance slip row (the `id` in the slip payload).
+      remittance_slip_id: pick(slipData ?? slip, 'id'),
+      serial_no: pick(slip, 'serial_no'),
+      property_code: pick(slip, 'property_code'),
+      slip_type: tenantSlip ? 'tenant_agent' : 'listing_agent',
+      agent_name: form.agentName,
+      ...(form.partnerAgent ? { partner_agent: form.partnerAgent } : {}),
+      property_type_id: form.propertyType,
+      ...(condo ? { unit_type: form.unitType } : {}),
+      size_sqm: form.size,
+      unit_no: form.unitNo,
+      rate_of_rental: form.rate,
+      commission_received: form.commission,
+      reservation_date: form.reservationDate,
+      start_date: form.startDate,
+      end_date: form.endDate,
+      commission_status: form.commissionStatus,
+      property_address: form.propertyAddress,
+      remarks: form.remarks,
+      // Full URLs of the deposit slip photo(s), already part of the slip data (empty list if none yet).
+      proof_of_transaction: depositSlips(slipData),
+      // Full URL of the generated commission slip image.
+      pot_link: pick(slipData ?? {}, 'pot_link'),
+    }
+    const person = (prefix: string, key: (n: string) => Key) => {
+      for (const [n, snake] of [
+        ['firstName', 'first_name'], ['middleName', 'middle_name'], ['lastName', 'last_name'],
+        ['email', 'email'], ['mobile', 'mobile'], ['birthdate', 'birthdate'],
+        ['gender', 'gender'], ['country', 'country'], ['address', 'address'],
+      ]) fields[`${prefix}_${snake}`] = form[key(n)]
+    }
+    person(tenantSlip ? 'tenant' : 'owner', (n) => n as Key)
+    if (both) person('tenant', tKey)
+    return fields
+  }
+
+  /** Only ever called from an explicit click on the Submit Sale button. */
+  async function submit() {
+    if (!last) return next()
+    for (let n = 0; n < steps.length; n++) {
+      if (Object.keys(errorsFor(n)).length) {
+        setAttempted(new Set([0, 1, 2]))
+        setStep(n)
+        return showFirstError()
+      }
+    }
+    const fields = buildFields()
+    const kind = isTenant(selected) ? 'tenant' : both ? 'solo' : 'listing'
+    const request = describeRequest(kind, fields, token)
+    const json = JSON.stringify(fields, null, 2)
+    const pretty = (raw: string) => {
+      try { return JSON.stringify(JSON.parse(raw), null, 2) } catch { return raw }
+    }
+    setTab(0)
+    setUpload({ phase: 'saving', error: '', warning: '', request, json, rented: '' })
+    try {
+      const sale = await storeSale(kind, fields, token)
+      const saleText = `${request}\n\n--- response ---\nHTTP ${sale.status}\n${pretty(sale.body).slice(0, 4000)}`
+      if (!sale.ok) {
+        setUpload({
+          phase: 'done', json, request: saleText, rented: '', warning: '',
+          error: `Saving the sale failed (HTTP ${sale.status}).`,
+        })
+        return
+      }
+
+      // The sale is saved: drop this slip from the dropdown without a reload.
+      const key = selected ? optKey(selected) : ''
+      setSlips((list) =>
+        list.map((x) => (optKey(x) === key ? { ...x, sales_report: [{ agentid: slipAgentId(x) }] } : x)),
+      )
+
+      // Now mark the property as Rented on rent.ph.
+      setUpload({ phase: 'updating', error: '', warning: '', request: saleText, json, rented: '' })
+      const code = pick(selected ?? {}, 'property_code')
+      // The lessee is the tenant: the entered tenant details, else the slip's tenant.
+      const sd = slipData ?? {}
+      const join = (...p: string[]) => p.map((x) => x.trim()).filter(Boolean).join(' ')
+      const lessee = isTenant(selected)
+        ? { name: join(form.firstName, form.middleName, form.lastName), email: form.email }
+        : both
+          ? { name: join(form.tFirstName, form.tMiddleName, form.tLastName), email: form.tEmail }
+          : { name: pick(sd, 'tenant_name'), email: pick(sd, 'tenant_email') }
+      const rentedInput = {
+        email: agentEmail,
+        propertyCode: code,
+        lesseeName: lessee.name,
+        lesseeEmail: lessee.email,
+        startDate: form.startDate,
+        endDate: form.endDate,
+        amount: form.commission,
+        reportSlipUrl: pick(sd, 'pot_link'),
+        // Certificate ids need the listing agent's member id and the slip's database id.
+        certIds:
+          pick(slipData ?? selected ?? {}, 'listing_agent_memberid') && pick(slipData ?? selected ?? {}, 'id')
+            ? certificateIds(
+                pick(slipData ?? selected ?? {}, 'listing_agent_memberid'),
+                pick(slipData ?? selected ?? {}, 'id'),
+                isTenant(selected),
+              )
+            : undefined,
+      }
+      const rentedReq = describeRentedRequest(rentedInput)
+      let rented = rentedReq
+      let warning = ''
+      try {
+        if (!agentEmail) throw new Error('Your email (agent_data.email) was not found.')
+        const r = await markPropertyRented(rentedInput)
+        rented = `${rentedReq}\n\n--- response ---\nHTTP ${r.status}\n${pretty(r.body).slice(0, 2000)}`
+        if (!r.ok) warning = `HTTP ${r.status}`
+      } catch (e) {
+        warning = (e as Error).message
+      }
+      // A partner agent outside Filipino Homes gets a Token of Appreciation by email.
+      let mail: { severity: 'success' | 'warning'; text: string } | undefined
+      if (isOtherPartner(selected)) {
+        const sd2 = slipData ?? selected ?? {}
+        const to = pick(sd2, 'tenant_agent_email') || pick(selected ?? {}, 'tenant_agent_email')
+        const name = pick(sd2, 'tenant_agent_name') || pick(selected ?? {}, 'tenant_agent_name')
+        setUpload({ phase: 'updating', error: '', warning: '', request: saleText, json, rented })
+        try {
+          if (!to) throw new Error('the partner agent has no email on the slip')
+          // The certificate carries the RPH-TE id, the same one sent to mark-as-rented.
+          await sendAppreciation(to, name, token, rentedInput.certIds?.te_cert_id ?? '')
+          mail = { severity: 'success', text: `A Token of Appreciation was emailed to ${name} (${to}).` }
+        } catch (e) {
+          mail = {
+            severity: 'warning',
+            text: `The Token of Appreciation could not be emailed to ${name || 'the partner agent'}: ${(e as Error).message}.`,
+          }
+        }
+      }
+      // A tenant agent gets their certificate (for the pin they hold) and the Tenant Details by email.
+      else if (isTenant(selected)) {
+        setUpload({ phase: 'updating', error: '', warning: '', request: saleText, json, rented })
+        try {
+          if (!agentEmail) throw new Error('your email (agent_data.email) was not found')
+          const typeName = PROPERTY_TYPES.find((t) => t.id === form.propertyType)?.name ?? ''
+          await sendRentalCertificate(
+            {
+              to: agentEmail,
+              name: form.agentName,
+              propertyCode: code,
+              unit: form.unitType || typeName,
+              // The listing's title (e.g. "Cozy 1BR Condominium For Rent in Cebu City"); the field name on
+              // the slip is unconfirmed, so a few likely names are tried before falling back to the address.
+              listing:
+                pick(
+                  slipData ?? selected ?? {},
+                  'listing_title', 'property_title', 'title', 'listing_name', 'property_name',
+                ) || form.propertyAddress,
+              tenantName: lessee.name,
+              tenantEmail: lessee.email,
+              tenantPhone: form.mobile,
+              startDate: form.startDate,
+              endDate: form.endDate,
+              amount: form.rate,
+              certId: rentedInput.certIds?.pa_cert_id ?? '',
+            },
+            token,
+          )
+          mail = { severity: 'success', text: `Your certificate was emailed to ${agentEmail}.` }
+        } catch (e) {
+          mail = { severity: 'warning', text: `The certificate could not be emailed: ${(e as Error).message}.` }
+        }
+      }
+      setUpload({ phase: 'done', error: '', warning, request: saleText, json, rented, mail })
+    } catch (e) {
+      setUpload({ phase: 'done', error: (e as Error).message, warning: '', request, json, rented: '' })
+    }
+  }
+
+  /** Back to an empty form (step 1) so the agent can record another property code. */
+  function recordAnother() {
+    setUpload(null)
+    setSelected(null)
+    setSlipData(null)
+    setForm(emptyForm())
+    setLocked(new Set())
+    setAttempted(new Set())
+    setError('')
+    setStep(0)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const remaining = slips.filter((x) => !hasSalesReport(x)).length
+  const submitted = upload?.phase === 'done' && !upload.error
+
+  return (
+    <Box
+      component="form"
+      onSubmit={(e) => {
+        // Enter inside a field only moves to the next step; it never submits the sale.
+        e.preventDefault()
+        if (!last) next()
+      }}
+      noValidate
+      autoComplete="off"
+      sx={{ bgcolor: '#fff', borderRadius: 3, p: { xs: 2.5, md: 5 }, boxShadow: '0 1px 3px rgba(16,24,40,.08)' }}
+    >
+      <Typography variant="h5" sx={{ fontWeight: 700, textAlign: 'center', mb: 4 }}>
+        Record Rental Sale
+      </Typography>
+      <Stepper active={step} labels={steps} />
+      {error && <Alert severity="error" sx={{ mb: 3 }}>{error}</Alert>}
+
+      {step === 0 && (
+        <Box sx={{ display: 'grid', gap: 4 }}>
+          <Box sx={{ maxWidth: 520 }}>
+            <Typography sx={{ fontSize: 14, fontWeight: 500, mb: 0.75 }}>
+              Property code<Box component="span" sx={{ color: '#f28b30' }}> *</Box>
+            </Typography>
+            <Autocomplete<Slip>
+              options={slips.filter((s) => !hasSalesReport(s))}
+              value={selected}
+              loading={loadingList}
+              onChange={(_, v) => void onSelect(v)}
+              getOptionLabel={(o) => `${pick(o, 'property_code')} (${pick(o, 'serial_no')})`}
+              isOptionEqualToValue={(a, b) => optKey(a) === optKey(b)}
+              getOptionKey={optKey}
+              groupBy={(o) => (isTenant(o) ? 'Tenant agent slips' : 'Listing agent slips')}
+              renderOption={({ key, ...props }, o) => (
+                <li key={key} {...props}>
+                  <Box>
+                    <Typography sx={{ fontWeight: 600 }}>{pick(o, 'property_code')}</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      Serial {pick(o, 'serial_no')}
+                      {pick(o, 'property_sub_type') && ` · ${pick(o, 'property_sub_type')}`}
+                      {pick(o, 'date_reported') && ` · ${pick(o, 'date_reported')}`}
+                    </Typography>
+                  </Box>
+                </li>
+              )}
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  variant="filled"
+                  hiddenLabel
+                  placeholder="Search by property code or serial no."
+                  error={!!errs.slip}
+                  helperText={errs.slip}
+                  slotProps={{
+                    input: {
+                      ...params.InputProps,
+                      disableUnderline: true,
+                      endAdornment: (
+                        <>
+                          {(loadingList || loadingSlip) && <CircularProgress size={18} />}
+                          {params.InputProps.endAdornment}
+                        </>
+                      ),
+                    },
+                  }}
+                  sx={{
+                    '& .MuiFilledInput-root': {
+                      borderRadius: 2, bgcolor: '#eceef3',
+                      ...(errs.slip ? { bgcolor: '#fff1e2', boxShadow: '0 0 0 2px #f28b30' } : {}),
+                    },
+                    '& .MuiFormHelperText-root': { ml: 0, color: errs.slip ? '#c2610a' : undefined },
+                  }}
+                />
+              )}
+            />
+          </Box>
+          <Grid>
+            {bind('agentName', 'Agent Name')}
+            {bind('propertyType', 'Property Type', {
+              select: true,
+              onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+                const v = e.target.value
+                setForm((f) => ({ ...f, propertyType: v, unitType: v === CONDO_ID ? f.unitType : '' }))
+              },
+              children: PROPERTY_TYPES.map((t) => (
+                <MenuItem key={t.id} value={t.id}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+                    <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: t.color }} />
+                    {t.name}
+                  </Box>
+                </MenuItem>
+              )),
+            })}
+            {form.propertyType === CONDO_ID &&
+              bind('unitType', 'Unit Type', {
+                select: true,
+                children: CONDO_TYPES.map((u) => <MenuItem key={u} value={u}>{u}</MenuItem>),
+              })}
+            {bind('size', 'Size of Property (per sqm)')}
+            {bind('unitNo', 'Unit No. / Block and Lot No.')}
+            {bind('rate', 'Rate of Rental')}
+            {bind('commission', 'Actual Commission Received')}
+            {bind('commissionStatus', 'Commission Status', {
+              select: true,
+              children: ['Fully Claimed', 'Partially Claimed'].map((o) => (
+                <MenuItem key={o} value={o}>{o}</MenuItem>
+              )),
+            })}
+            {bind('reservationDate', 'Remittance Date', { type: 'date', slotProps: { input: { readOnly: locked.has('reservationDate'), disableUnderline: true } } })}
+            {locked.has('partnerAgent') && bind('partnerAgent', 'Partner Agent')}
+          </Grid>
+          <Box sx={{ display: 'grid', gap: 2 }}>
+            <Box>
+              <Typography sx={{ fontWeight: 700, fontSize: 18 }}>Term of the Rental</Typography>
+              <Typography variant="body2" color="text.secondary">
+                The period the property is rented: the lease Start Date and End Date.
+              </Typography>
+              {duration && (
+                <Typography variant="body2" sx={{ mt: 0.5, fontWeight: 600, color: '#c2610a' }}>
+                  Duration: {durationText(duration)}. Pick the Start Date and the End Date adjusts automatically.
+                </Typography>
+              )}
+            </Box>
+            <Grid>
+              {bind('startDate', 'Start Date', {
+                type: 'date',
+                slotProps: { input: { disableUnderline: true } },
+                onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+                  const v = e.target.value
+                  // With a duration on the slip, the end date follows the start date.
+                  setForm((f) => ({ ...f, startDate: v, endDate: duration ? addDuration(v, duration) : f.endDate }))
+                },
+              })}
+              {bind('endDate', 'End Date', {
+                type: 'date',
+                slotProps: {
+                  input: { readOnly: !!duration, disableUnderline: true },
+                  htmlInput: { min: form.startDate || undefined },
+                },
+                ...(duration
+                  ? { helperText: errs.endDate ?? `Start Date + ${durationText(duration)}` }
+                  : {}),
+              })}
+            </Grid>
+          </Box>
+          {bind('propertyAddress', 'Property Address', { multiline: true, minRows: 2 })}
+          {bind('remarks', 'Remarks / Notes', { multiline: true, minRows: 3 })}
+        </Box>
+      )}
+
+      {step === 1 && (
+        <Box sx={{ display: 'grid', gap: 5 }}>
+          {person(who, false)}
+          {both && person('Tenant', true)}
+        </Box>
+      )}
+
+      {step === 2 && slipData && (
+        <Box sx={{
+          display: 'grid', gap: 4, alignItems: 'start',
+          gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 520px) minmax(0, 1fr)' },
+        }}>
+          <Box sx={{ display: 'grid', gap: 1.5, minWidth: 0 }}>
+            <Typography sx={{ fontWeight: 700, fontSize: 18 }}>Rental Remittance Slip</Typography>
+            {pick(slipData, 'pot_link') ? (
+              // The generated commission slip image.
+              <img
+                src={pick(slipData, 'pot_link')}
+                alt="Rental remittance slip"
+                style={{ display: 'block', width: '100%', borderRadius: 12 }}
+              />
+            ) : (
+              // No generated image yet: draw the slip from its data.
+              <CommissionSlip
+                slip={slipData}
+                propertyTypeName={PROPERTY_TYPES.find((t) => t.id === pick(slipData, 'property_type'))?.name ?? ''}
+              />
+            )}
+          </Box>
+          <Box sx={{ display: 'grid', gap: 1.5, position: { md: 'sticky' }, top: { md: 90 } }}>
+            <Typography sx={{ fontWeight: 700, fontSize: 18 }}>Deposit Slip</Typography>
+            {depositSlips(slipData).length ? (
+              <Box sx={{ display: 'grid', gap: 2 }}>
+                {depositSlips(slipData).map((url, i) => (
+                  <Box
+                    key={url}
+                    component="a"
+                    href={url}
+                    target="_blank"
+                    rel="noreferrer"
+                    sx={{ display: 'block', border: '1px solid', borderColor: 'divider', borderRadius: 3, overflow: 'hidden' }}
+                  >
+                    <img src={url} alt={`Deposit slip ${i + 1}`} style={{ display: 'block', width: '100%' }} />
+                  </Box>
+                ))}
+              </Box>
+            ) : (
+              <Box sx={{
+                minHeight: 420, border: '2px dashed #c3cad6', borderRadius: 3, bgcolor: '#f5f6f9',
+                display: 'grid', placeItems: 'center', textAlign: 'center', p: 3, color: 'text.secondary',
+              }}>
+                <Box>
+                  <ReceiptLongOutlinedIcon sx={{ fontSize: 56, color: '#9aa3b5' }} />
+                  <Typography sx={{ fontWeight: 600, mt: 1 }}>Deposit slip</Typography>
+                  <Typography variant="body2">No deposit slip is on file for this slip yet.</Typography>
+                </Box>
+              </Box>
+            )}
+          </Box>
+        </Box>
+      )}
+
+      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 2, mt: 8, mb: 2 }}>
+        <Button
+          color="inherit"
+          startIcon={<ArrowBackIcon />}
+          disabled={step === 0}
+          onClick={() => setStep((s) => s - 1)}
+          sx={{ color: 'text.secondary' }}
+        >
+          Back
+        </Button>
+        {last ? (
+          <Button
+            key="submit"
+            type="button"
+            variant="contained"
+            onClick={() => void submit()}
+            disabled={!!upload && upload.phase !== 'done'}
+            endIcon={<CloudUploadOutlinedIcon />}
+            sx={{ borderRadius: 99, px: 4, py: 1.25 }}
+          >
+            Submit Sale
+          </Button>
+        ) : (
+          <Button
+            key="next"
+            type="button"
+            variant="contained"
+            endIcon={<ArrowForwardIcon />}
+            onClick={next}
+            sx={{ borderRadius: 99, px: 4, py: 1.25 }}
+          >
+            Next
+          </Button>
+        )}
+      </Box>
+      <Dialog
+        open={!!upload}
+        onClose={upload?.phase === 'done' ? () => setUpload(null) : undefined}
+        fullWidth
+        maxWidth="md"
+      >
+        <DialogTitle sx={{ fontWeight: 700 }}>
+          {upload?.phase === 'saving'
+            ? 'Saving sale…'
+            : upload?.phase === 'updating'
+              ? 'Marking property as Rented…'
+              : upload?.error
+                ? 'Submission failed'
+                : 'Sale submitted'}
+        </DialogTitle>
+        <DialogContent>
+          {upload && (
+            <Box sx={{ display: 'grid', gap: 2.5 }}>
+              {upload.phase !== 'done' && <LinearProgress sx={{ height: 10, borderRadius: 99 }} />}
+              {upload.phase === 'done' && (
+                <>
+                  {upload.error ? (
+                    <Alert severity="error">{upload.error} Check the tabs below for the server response.</Alert>
+                  ) : (
+                    upload.warning ? (
+                    <Alert severity="warning">
+                      The sale was saved, but the property could not be marked as Rented on rent.ph:{' '}
+                      {upload.warning}. See the "Rent.ph update" tab.
+                    </Alert>
+                  ) : (
+                    <Alert severity="success">The sale was submitted and the property was marked as Rented.</Alert>
+                  )
+                  )}
+                  {!upload.error && upload.mail && <Alert severity={upload.mail.severity}>{upload.mail.text}</Alert>}
+                  {submitted && (
+                    <Alert severity="info" icon={false} sx={{ fontWeight: 500 }}>
+                      {remaining > 0
+                        ? `You still have ${remaining} property code${remaining === 1 ? '' : 's'} to record. Record another?`
+                        : 'You have no more property codes to record. Go to your dashboard.'}
+                    </Alert>
+                  )}
+                  <Tabs value={tab} onChange={(_, v: number) => setTab(v)}>
+                    <Tab label="Sale request" />
+                    <Tab label="JSON fields" />
+                    {upload.rented && <Tab label="Rent.ph update" />}
+                  </Tabs>
+                  <Box
+                    component="pre"
+                    sx={{
+                      m: 0, p: 2, borderRadius: 2, bgcolor: '#0f172a', color: '#e2e8f0', fontSize: 13,
+                      maxHeight: 380, overflow: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                      fontFamily: "ui-monospace, 'SF Mono', Menlo, monospace",
+                    }}
+                  >
+                    {shown}
+                  </Box>
+                </>
+              )}
+            </Box>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          {upload?.phase === 'done' && (
+            <>
+              <Button onClick={() => void navigator.clipboard.writeText(shown)}>Copy</Button>
+              {submitted ? (
+                <>
+                  <Button
+                    variant={remaining > 0 ? 'text' : 'contained'}
+                    onClick={() => window.location.assign(getDefaultUserRoute())}
+                  >
+                    Go to dashboard
+                  </Button>
+                  {remaining > 0 && (
+                    <Button variant="contained" onClick={recordAnother}>Record another</Button>
+                  )}
+                </>
+              ) : (
+                <Button variant="contained" onClick={() => setUpload(null)}>Close</Button>
+              )}
+            </>
+          )}
+        </DialogActions>
+      </Dialog>
+    </Box>
+  )
+}

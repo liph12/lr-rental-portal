@@ -29,7 +29,7 @@ There is no test framework set up. `npm run build` is the type check. tsconfig s
 ## Architecture
 
 **Entry and routing:** `main.tsx` wraps everything in `BrowserRouter` and sends `/*` to `App`. `App` wraps `WebRoute` in `AppProvider`. `WebRoute.tsx` defines every route:
-- Public: `/rental-report-form`, `/rentph-test`.
+- Public: `/rental-report-form`, `/rentph-test`, `/lr-rental-encoding` (the merged rental sale encoding module).
 - Authenticated (rendered only when `user` is set): routes nested under `AppLayout` (navbar + sidebar + `<Outlet/>`), namely `/`, `/reports`, `/reports/:team_id`, `/reports/rental-submissions/:sub_id`, and `/pinning-tracker` (with a nested `:rm_id` route).
 - When there is no user, only `/login` exists, and all other paths fall through to `ErrorPage`.
 
@@ -58,6 +58,10 @@ The URL query string is the source of truth for filters, so preserve `loc.search
 - `utils/`: styled MUI wrappers (`StyledTextfield`, `StyledAutocomplete`, `StyledBarChart`, `LazyImage`).
 
 **Styling:** MUI `sx` props throughout. There is no custom MUI theme (`ThemeProvider` is not used).
+
+## Rental encoding module
+
+`src/modules/rental-encoding/` is the former standalone `lr-rental-encoding` app (agents pick a commission slip from `rm-rental-comm-slips`, then record a rental sale). It has its own auth gate: agents paste a Laravel bearer token (stored in `localStorage["rental_encoding_auth_token"]`, separate from the admin-only portal login in `user_data`), its own MUI theme scoped by `ThemeProvider`, and its own API layer in `lib/`. Full details are in `src/modules/rental-encoding/CLAUDE.md`. Needs `VITE_RENT_PH_API_KEY` in `.env.local`. Appreciation emails go through `/server` (Express + nodemailer, `cd server && npm start`, credentials in git-ignored `server/.env.local`, URL via `VITE_MAIL_API_URL`, default `http://localhost:8787`).
 
 ## Gotchas
 
