@@ -2,10 +2,12 @@ import { createCanvas, GlobalFonts, loadImage } from "@napi-rs/canvas";
 import { PDFDocument } from "pdf-lib";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { ID_COLOR } from "./certificate.js";
 
+const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
-const font = (pkg, file) => path.join(here, "node_modules/@fontsource", pkg, "files", file);
+const font = (pkg, file) => require.resolve(`@fontsource/${pkg}/files/${file}`);
 GlobalFonts.registerFromPath(font("cormorant-garamond", "cormorant-garamond-latin-700-normal.woff"), "CertPerson");
 GlobalFonts.registerFromPath(font("montserrat", "montserrat-latin-600-normal.woff"), "CertBody");
 

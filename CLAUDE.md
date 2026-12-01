@@ -61,7 +61,7 @@ The URL query string is the source of truth for filters, so preserve `loc.search
 
 ## Rental encoding module
 
-`src/modules/rental-encoding/` is the former standalone `lr-rental-encoding` app (agents pick a commission slip from `rm-rental-comm-slips`, then record a rental sale). It has its own auth gate: agents paste a Laravel bearer token (stored in `localStorage["rental_encoding_auth_token"]`, separate from the admin-only portal login in `user_data`), its own MUI theme scoped by `ThemeProvider`, and its own API layer in `lib/`. Full details are in `src/modules/rental-encoding/CLAUDE.md`. Needs `VITE_RENT_PH_API_KEY` in `.env.local`. Appreciation emails go through `/server` (Express + nodemailer, `cd server && npm start`, credentials in git-ignored `server/.env.local`, URL via `VITE_MAIL_API_URL`, default `http://localhost:8787`).
+`src/modules/rental-encoding/` is the former standalone `lr-rental-encoding` app (agents pick a commission slip from `rm-rental-comm-slips`, then record a rental sale). It has its own auth gate: agents arrive via `/record-sale/rental?auth=BEARER_TOKEN` (the token is stored in `localStorage["rental_encoding_auth_token"]` and `auth` is removed from the URL; separate from the admin-only portal login in `user_data`), its own MUI theme scoped by `ThemeProvider`, and its own API layer in `lib/`. Full details are in `src/modules/rental-encoding/CLAUDE.md`. Needs `VITE_RENT_PH_API_KEY` in `.env.local`. Emails go through `server/handlers.js`: locally via the Express server in `/server` (`cd server && npm start`, credentials in git-ignored `server/.env.local`, default `http://localhost:8787`), on Vercel via the `/api` functions (see `vercel.json` and the module's `CLAUDE.md`).
 
 ## Gotchas
 

@@ -1,15 +1,17 @@
 import { createCanvas, GlobalFonts, loadImage } from '@napi-rs/canvas'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { createRequire } from 'node:module'
+
+const require = createRequire(import.meta.url)
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const FONT_FILE = path.join(
-  here, 'node_modules/@fontsource', process.env.CERT_FONT_PKG || 'cinzel',
-  'files', process.env.CERT_FONT_FILE || 'cinzel-latin-700-normal.woff',
+const FONT_FILE = require.resolve(
+  `@fontsource/${process.env.CERT_FONT_PKG || 'cinzel'}/files/${process.env.CERT_FONT_FILE || 'cinzel-latin-700-normal.woff'}`,
 )
 GlobalFonts.registerFromPath(FONT_FILE, 'CertName')
 GlobalFonts.registerFromPath(
-  path.join(here, 'node_modules/@fontsource/montserrat/files/montserrat-latin-600-normal.woff'),
+  require.resolve('@fontsource/montserrat/files/montserrat-latin-600-normal.woff'),
   'CertId',
 )
 

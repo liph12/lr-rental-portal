@@ -2,7 +2,9 @@
  * Emails go through the small Node mail server in `server/` (browsers cannot speak SMTP, and the
  * SMTP password must stay on a server). Set VITE_MAIL_API_URL to where it is deployed.
  */
-const MAIL_API = (import.meta.env.VITE_MAIL_API_URL as string | undefined) || 'http://localhost:8787'
+// Local dev: the Express server in /server. Deployed on Vercel: the same-origin /api functions
+// (leave VITE_MAIL_API_URL unset), or set it to wherever the mail server is hosted.
+const MAIL_API = (import.meta.env.VITE_MAIL_API_URL as string | undefined) ?? (import.meta.env.DEV ? 'http://localhost:8787' : '')
 
 /** Sends the Rent.ph Cares "Token of Appreciation" (certificate attached) to a non-Filipino Homes partner agent. */
 export async function sendAppreciation(to: string, name: string, token: string, certId = ''): Promise<void> {

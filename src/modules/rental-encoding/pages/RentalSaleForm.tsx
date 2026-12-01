@@ -588,7 +588,8 @@ export default function RentalSaleForm({ token }: { token: string }) {
             ? certificateIds(
                 pick(slipData ?? selected ?? {}, 'listing_agent_memberid'),
                 pick(slipData ?? selected ?? {}, 'id'),
-                isTenant(selected),
+                // pa_cert_id: tenant agents, and the partner agent of an "other" (non-FH) collaboration
+                isTenant(selected) || isOtherPartner(selected),
               )
             : undefined,
       }
@@ -612,8 +613,8 @@ export default function RentalSaleForm({ token }: { token: string }) {
         setUpload({ phase: 'updating', error: '', warning: '', request: saleText, json, rented })
         try {
           if (!to) throw new Error('the partner agent has no email on the slip')
-          // The certificate carries the RPH-TE id, the same one sent to mark-as-rented.
-          await sendAppreciation(to, name, token, rentedInput.certIds?.te_cert_id ?? '')
+          // A partner agent's certificate carries the RPH-PA id, the same one sent to mark-as-rented.
+          await sendAppreciation(to, name, token, rentedInput.certIds?.pa_cert_id ?? '')
           mail = { severity: 'success', text: `A Token of Appreciation was emailed to ${name} (${to}).` }
         } catch (e) {
           mail = {

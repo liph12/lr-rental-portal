@@ -116,19 +116,19 @@ export interface RentedInput {
 
 /**
  * Certificate ids sent with mark-as-rented: RPH-{PO|LA|TE}{listing_agent_memberid}-{slip id}, plus
- * RPH-PA... for a tenant agent's sale. `slipId` is the commission slip row's database id.
+ * RPH-PA... for a tenant agent's sale or a non-FH partner agent's. `slipId` is the commission slip row's database id.
  */
 export function certificateIds(
   listingAgentMemberId: string,
   slipId: string | number,
-  tenantAgent: boolean,
+  withPartnerId: boolean,
 ): Record<string, string> {
   const id = (kind: string) => `RPH-${kind}${listingAgentMemberId}-${slipId}`
   return {
     po_cert_id: id('PO'),
     la_cert_id: id('LA'),
     te_cert_id: id('TE'),
-    ...(tenantAgent ? { pa_cert_id: id('PA') } : {}),
+    ...(withPartnerId ? { pa_cert_id: id('PA') } : {}),
   }
 }
 

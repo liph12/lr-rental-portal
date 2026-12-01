@@ -1,11 +1,27 @@
 import { useEffect, useState } from 'react'
-import { Alert, Box, Button, CircularProgress, Paper, TextField, Typography } from '@mui/material'
+import { Alert, Box, Button, CircularProgress, Paper, Typography } from '@mui/material'
 import {
   clearAuthToken,
   getAuthToken,
   setAuthToken,
   validateToken,
 } from '../lib/auth'
+
+/**
+ * The dashboard opens this page as /record-sale/rental?auth=BEARER_TOKEN. The token is stored in
+ * localStorage and removed from the address bar straight away (so it stays out of history and
+ * screenshots). Without `auth` the stored token is used.
+ */
+function takeTokenFromUrl(): string | null {
+  const url = new URL(window.location.href)
+  const auth = url.searchParams.get('auth')?.trim()
+  if (auth) {
+    setAuthToken(auth)
+    url.searchParams.delete('auth')
+    window.history.replaceState(null, '', url.pathname + url.search + url.hash)
+  }
+  return getAuthToken()
+}
 import logo from '../assets/lr-logo.svg'
 import rentLogo from '../assets/rentph-logo.webp'
 import RentalSaleForm from './RentalSaleForm'
@@ -13,8 +29,7 @@ import RentalSaleForm from './RentalSaleForm'
 type Status = 'checking' | 'valid' | 'invalid' | 'missing' | 'error'
 
 export default function RecordSaleRental() {
-  const [token, setToken] = useState<string | null>(getAuthToken)
-  const [input, setInput] = useState('')
+  const [token, setToken] = useState<string | null>(takeTokenFromUrl)
   const [status, setStatus] = useState<Status>(token ? 'checking' : 'missing')
 
   useEffect(() => {
@@ -27,15 +42,6 @@ export default function RecordSaleRental() {
       cancelled = true
     }
   }, [token])
-
-  function save(e: React.FormEvent) {
-    e.preventDefault()
-    if (!input.trim()) return
-    setAuthToken(input)
-    setStatus('checking')
-    setToken(input.trim())
-    setInput('')
-  }
 
   function logout() {
     clearAuthToken()
@@ -72,18 +78,12 @@ export default function RecordSaleRental() {
         )}
         {(status === 'missing' || status === 'invalid') && (
           <Paper variant="outlined" sx={{ p: 3, maxWidth: 560, mx: 'auto' }}>
-            <Box component="form" onSubmit={save} sx={{ display: 'grid', gap: 2 }}>
-              <Typography variant="h6" sx={{ fontWeight: 600 }}>Enter your auth token</Typography>
-              {status === 'invalid' && <Alert severity="error">Token is invalid. Enter a new one.</Alert>}
-              <TextField
-                fullWidth
-                autoComplete="off"
-                label="authToken"
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-              />
-              <Button type="submit" variant="contained">Save</Button>
-            </Box>
+            <Typography variant="h6" sx={{ fontWeight: 600, mb: 1 }}>
+              {status === 'invalid' ? 'Your session has expired' : 'Please sign in first'}
+            </Typography>
+            <Typography color="text.secondary">
+              Open this page from your dashboard link; it signs you in automatically.
+            </Typography>
           </Paper>
         )}
       </Box>

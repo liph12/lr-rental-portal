@@ -1,0 +1,9 @@
+{
+  "functions": {
+    "api/*.js": {
+      "maxDuration": 60,
+      "includeFiles": "{server/assets/**,node_modules/@fontsource/cinzel/files/*latin-700-normal.woff,node_modules/@fontsource/montserrat/files/*latin-600-normal.woff,node_modules/@fontsource/cormorant-garamond/files/*latin-700-normal.woff}"
+    }
+  },
+  "rewrites": [{ "source": "/((?!api/).*)", "destination": "/index.html" }]
+}
