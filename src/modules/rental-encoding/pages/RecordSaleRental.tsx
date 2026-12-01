@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Alert, Box, Button, CircularProgress, Paper, Typography } from '@mui/material'
+import { Alert, Box, CircularProgress, Paper, Typography } from '@mui/material'
 import {
-  clearAuthToken,
   getAuthToken,
   setAuthToken,
   validateToken,
@@ -29,7 +28,7 @@ import RentalSaleForm from './RentalSaleForm'
 type Status = 'checking' | 'valid' | 'invalid' | 'missing' | 'error'
 
 export default function RecordSaleRental() {
-  const [token, setToken] = useState<string | null>(takeTokenFromUrl)
+  const [token] = useState<string | null>(takeTokenFromUrl)
   const [status, setStatus] = useState<Status>(token ? 'checking' : 'missing')
 
   useEffect(() => {
@@ -42,12 +41,6 @@ export default function RecordSaleRental() {
       cancelled = true
     }
   }, [token])
-
-  function logout() {
-    clearAuthToken()
-    setToken(null)
-    setStatus('missing')
-  }
 
   return (
     <Box sx={{ minHeight: '100vh' }}>
@@ -67,14 +60,7 @@ export default function RecordSaleRental() {
         {status === 'checking' && <CircularProgress size={28} />}
         {status === 'error' && <Alert severity="error">Could not reach the authentication API.</Alert>}
         {status === 'valid' && token && (
-          <>
-            <RentalSaleForm token={token} />
-            <Box sx={{ textAlign: 'center', mt: 3 }}>
-              <Button size="small" color="inherit" onClick={logout} sx={{ color: 'text.secondary' }}>
-                Clear token
-              </Button>
-            </Box>
-          </>
+          <RentalSaleForm token={token} />
         )}
         {(status === 'missing' || status === 'invalid') && (
           <Paper variant="outlined" sx={{ p: 3, maxWidth: 560, mx: 'auto' }}>

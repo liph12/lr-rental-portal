@@ -6,13 +6,8 @@ import {
   Button,
   CircularProgress,
   Dialog,
-  DialogActions,
   DialogContent,
-  DialogTitle,
-  LinearProgress,
   MenuItem,
-  Tab,
-  Tabs,
   TextField,
   Typography,
 } from '@mui/material'
@@ -265,7 +260,6 @@ export default function RentalSaleForm({ token }: { token: string }) {
     mail?: { severity: 'success' | 'warning'; text: string }
   } | null>(null)
   const [agentEmail, setAgentEmail] = useState('')
-  const [tab, setTab] = useState(0)
 
   useEffect(() => {
     let cancelled = false
@@ -435,7 +429,6 @@ export default function RentalSaleForm({ token }: { token: string }) {
   const both = hasTenantBlock(selected)
   const steps = stepLabels(who, both)
   const last = step === steps.length - 1
-  const shown = upload ? [upload.request, upload.json, upload.rented][tab] ?? '' : ''
   const condo = form.propertyType === CONDO_ID
   const duration = parseDuration(slipData)
 
@@ -543,7 +536,6 @@ export default function RentalSaleForm({ token }: { token: string }) {
     const pretty = (raw: string) => {
       try { return JSON.stringify(JSON.parse(raw), null, 2) } catch { return raw }
     }
-    setTab(0)
     setUpload({ phase: 'saving', error: '', warning: '', request, json, rented: '' })
     try {
       const sale = await storeSale(kind, fields, token)
@@ -678,6 +670,12 @@ export default function RentalSaleForm({ token }: { token: string }) {
 
   const remaining = slips.filter((x) => !hasSalesReport(x)).length
   const submitted = upload?.phase === 'done' && !upload.error
+  useEffect(() => {
+    if (!submitted) return
+    if (remaining > 0) recordAnother()
+    else window.location.assign(getDefaultUserRoute())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [submitted])
 
   return (
     <Box
@@ -926,89 +924,17 @@ export default function RentalSaleForm({ token }: { token: string }) {
           </Button>
         )}
       </Box>
-      <Dialog
-        open={!!upload}
-        onClose={upload?.phase === 'done' ? () => setUpload(null) : undefined}
-        fullWidth
-        maxWidth="md"
-      >
-        <DialogTitle sx={{ fontWeight: 700 }}>
-          {upload?.phase === 'saving'
-            ? 'Saving sale…'
-            : upload?.phase === 'updating'
-              ? 'Marking property as Rented…'
-              : upload?.error
-                ? 'Submission failed'
-                : 'Sale submitted'}
-        </DialogTitle>
-        <DialogContent>
-          {upload && (
-            <Box sx={{ display: 'grid', gap: 2.5 }}>
-              {upload.phase !== 'done' && <LinearProgress sx={{ height: 10, borderRadius: 99 }} />}
-              {upload.phase === 'done' && (
-                <>
-                  {upload.error ? (
-                    <Alert severity="error">{upload.error} Check the tabs below for the server response.</Alert>
-                  ) : (
-                    upload.warning ? (
-                    <Alert severity="warning">
-                      The sale was saved, but the property could not be marked as Rented on rent.ph:{' '}
-                      {upload.warning}. See the "Rent.ph update" tab.
-                    </Alert>
-                  ) : (
-                    <Alert severity="success">The sale was submitted and the property was marked as Rented.</Alert>
-                  )
-                  )}
-                  {!upload.error && upload.mail && <Alert severity={upload.mail.severity}>{upload.mail.text}</Alert>}
-                  {submitted && (
-                    <Alert severity="info" icon={false} sx={{ fontWeight: 500 }}>
-                      {remaining > 0
-                        ? `You still have ${remaining} property code${remaining === 1 ? '' : 's'} to record. Record another?`
-                        : 'You have no more property codes to record. Go to your dashboard.'}
-                    </Alert>
-                  )}
-                  <Tabs value={tab} onChange={(_, v: number) => setTab(v)}>
-                    <Tab label="Sale request" />
-                    <Tab label="JSON fields" />
-                    {upload.rented && <Tab label="Rent.ph update" />}
-                  </Tabs>
-                  <Box
-                    component="pre"
-                    sx={{
-                      m: 0, p: 2, borderRadius: 2, bgcolor: '#0f172a', color: '#e2e8f0', fontSize: 13,
-                      maxHeight: 380, overflow: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                      fontFamily: "ui-monospace, 'SF Mono', Menlo, monospace",
-                    }}
-                  >
-                    {shown}
-                  </Box>
-                </>
-              )}
-            </Box>
+      <Dialog open={!!upload} onClose={upload?.phase === 'done' && upload.error ? () => setUpload(null) : undefined}>
+        <DialogContent sx={{ display: 'grid', gap: 2, justifyItems: 'center', p: 4, minWidth: 260 }}>
+          {upload?.phase === 'done' && upload.error ? (
+            <>
+              <Alert severity="error">{upload.error}</Alert>
+              <Button variant="contained" onClick={() => setUpload(null)}>Close</Button>
+            </>
+          ) : (
+            <CircularProgress />
           )}
         </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2 }}>
-          {upload?.phase === 'done' && (
-            <>
-              <Button onClick={() => void navigator.clipboard.writeText(shown)}>Copy</Button>
-              {submitted ? (
-                <>
-                  <Button
-                    variant={remaining > 0 ? 'text' : 'contained'}
-                    onClick={() => window.location.assign(getDefaultUserRoute())}
-                  >
-                    Go to dashboard
-                  </Button>
-                  {remaining > 0 && (
-                    <Button variant="contained" onClick={recordAnother}>Record another</Button>
-                  )}
-                </>
-              ) : (
-                <Button variant="contained" onClick={() => setUpload(null)}>Close</Button>
-              )}
-            </>
-          )}
-        </DialogActions>
       </Dialog>
     </Box>
   )
