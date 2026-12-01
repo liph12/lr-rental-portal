@@ -40,3 +40,19 @@ export async function validateToken(token: string): Promise<boolean> {
   })
   return res.ok
 }
+
+/**
+ * Pages are opened as /path?auth=BEARER_TOKEN. The token is stored in localStorage and removed from
+ * the address bar straight away (so it stays out of history and screenshots). Without `auth` the
+ * stored token is used.
+ */
+export function takeTokenFromUrl(): string | null {
+  const url = new URL(window.location.href)
+  const auth = url.searchParams.get('auth')?.trim()
+  if (auth) {
+    setAuthToken(auth)
+    url.searchParams.delete('auth')
+    window.history.replaceState(null, '', url.pathname + url.search + url.hash)
+  }
+  return getAuthToken()
+}

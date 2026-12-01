@@ -1,26 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Alert, Box, CircularProgress, Paper, Typography } from '@mui/material'
 import {
-  getAuthToken,
-  setAuthToken,
+  takeTokenFromUrl,
   validateToken,
 } from '../lib/auth'
 
-/**
- * The dashboard opens this page as /record-sale/rental?auth=BEARER_TOKEN. The token is stored in
- * localStorage and removed from the address bar straight away (so it stays out of history and
- * screenshots). Without `auth` the stored token is used.
- */
-function takeTokenFromUrl(): string | null {
-  const url = new URL(window.location.href)
-  const auth = url.searchParams.get('auth')?.trim()
-  if (auth) {
-    setAuthToken(auth)
-    url.searchParams.delete('auth')
-    window.history.replaceState(null, '', url.pathname + url.search + url.hash)
-  }
-  return getAuthToken()
-}
 import logo from '../assets/lr-logo.svg'
 import rentLogo from '../assets/rentph-logo.webp'
 import RentalSaleForm from './RentalSaleForm'
