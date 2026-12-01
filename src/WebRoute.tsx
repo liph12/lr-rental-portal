@@ -12,7 +12,7 @@ import RentalReportForm from "./pages/RentalReportForm";
 import Submission from "./pages/Reports/Submission";
 import TestPage from "./pages/TestPage";
 import RentalSharing from "./pages/RentalSharing/Index";
-import RentalEncoding from "./modules/rental-encoding/Index";
+import RentalEncoding, { ShowSalePage } from "./modules/rental-encoding/Index";
 
 function WebRoute() {
   const { user, isAdmin } = useAppContext();
@@ -22,6 +22,7 @@ function WebRoute() {
       <Route path="/rentph-test" element={<TestPage />} />
       <Route path="/rental-report-form" element={<RentalReportForm />} />
       <Route path="/record-sale/rental" element={<RentalEncoding />} />
+      <Route path="/show-sale/:sale_id" element={<ShowSalePage />} />
       <Route path="/lr-rental-encoding" element={<RentalEncoding />} />
       {user ? (
         <Route path="/" element={<AppLayout />}>
