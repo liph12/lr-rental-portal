@@ -7,6 +7,7 @@ import {
   CircularProgress,
   Dialog,
   DialogContent,
+  InputAdornment,
   MenuItem,
   TextField,
   ToggleButton,
@@ -316,6 +317,9 @@ export default function RentalSaleForm({ token }: { token: string }) {
   }, [token])
 
   const codeLabel = (o: Slip) => `${pick(o, 'property_code')} (${pick(o, 'serial_no')})`
+  // Before December 1 the box shows a fixed "RPH-" prefix and the agent types only the rest.
+  const stripPrefix = (t: string) => t.replace(/^RPH-/i, '')
+  const boxText = (o: Slip) => (period === 'before' ? stripPrefix(codeLabel(o)) : codeLabel(o))
 
   /** Typing in the property code box: a code that is not picked from the list is a manual entry. */
   function typeCode(text: string) {
@@ -324,7 +328,7 @@ export default function RentalSaleForm({ token }: { token: string }) {
     if (period === 'before') {
       if (!manual) switchMode(true)
       setCodeText(text)
-      setForm((f) => ({ ...f, propertyCode: text }))
+      setForm((f) => ({ ...f, propertyCode: `RPH-${stripPrefix(text.trim())}` }))
     } else if (picked) {
       switchMode(false)
       setCodeText(text)
@@ -791,29 +795,42 @@ export default function RentalSaleForm({ token }: { token: string }) {
                 if (!v) return
                 setPeriod(v)
                 if (v === 'from' && manual) switchMode(false)
+                else if (picked) setCodeText(v === 'before' ? stripPrefix(codeLabel(picked)) : codeLabel(picked))
               }}
             >
               <ToggleButton value="before">Sales remitted before December 1</ToggleButton>
               <ToggleButton value="from">Sales remitted December 1 onwards</ToggleButton>
             </ToggleButtonGroup>
             {manual && (
-              <Box>
-                <Typography sx={{ fontSize: 14, fontWeight: 500, mb: 0.75 }}>I am the</Typography>
-                <ToggleButtonGroup
-                  exclusive
-                  size="small"
-                  color="primary"
-                  value={role === 'tenant' ? 'tenant' : withPartner ? 'listing-partner' : 'listing'}
-                  onChange={(_, v: string | null) => {
-                    if (!v) return
-                    setRole(v === 'tenant' ? 'tenant' : 'listing')
-                    setWithPartner(v === 'listing-partner')
-                  }}
-                >
-                  <ToggleButton value="listing">Listing agent</ToggleButton>
-                  <ToggleButton value="listing-partner">Listing agent with partner agent</ToggleButton>
-                  <ToggleButton value="tenant">Tenant agent</ToggleButton>
-                </ToggleButtonGroup>
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
+                <Box>
+                  <Typography sx={{ fontSize: 14, fontWeight: 500, mb: 0.75 }}>I am the</Typography>
+                  <ToggleButtonGroup
+                    exclusive
+                    size="small"
+                    color="primary"
+                    value={role}
+                    onChange={(_, v: 'listing' | 'tenant' | null) => v && setRole(v)}
+                  >
+                    <ToggleButton value="listing">Listing Agent</ToggleButton>
+                    <ToggleButton value="tenant">Tenant Agent</ToggleButton>
+                  </ToggleButtonGroup>
+                </Box>
+                {role === 'listing' && (
+                  <Box>
+                    <Typography sx={{ fontSize: 14, fontWeight: 500, mb: 0.75 }}>Transaction</Typography>
+                    <ToggleButtonGroup
+                      exclusive
+                      size="small"
+                      color="primary"
+                      value={withPartner ? 'collaboration' : 'independent'}
+                      onChange={(_, v: string | null) => v && setWithPartner(v === 'collaboration')}
+                    >
+                      <ToggleButton value="independent">Independent Transaction</ToggleButton>
+                      <ToggleButton value="collaboration">Collaboration Transaction</ToggleButton>
+                    </ToggleButtonGroup>
+                  </Box>
+                )}
               </Box>
             )}
           </Box>
@@ -836,7 +853,7 @@ export default function RentalSaleForm({ token }: { token: string }) {
               onChange={(_, v) => {
                 if (v && typeof v !== 'string') {
                   if (manual) switchMode(false)
-                  setCodeText(codeLabel(v))
+                  setCodeText(boxText(v))
                   void onSelect(v)
                 }
               }}
@@ -863,7 +880,7 @@ export default function RentalSaleForm({ token }: { token: string }) {
                   hiddenLabel
                   placeholder={
                     period === 'before'
-                      ? 'Search, or type a property code'
+                      ? 'Search, or type the rest of the code'
                       : 'Search by property code or serial no.'
                   }
                   error={!!(errs.slip || errs.propertyCode)}
@@ -872,6 +889,12 @@ export default function RentalSaleForm({ token }: { token: string }) {
                     input: {
                       ...params.InputProps,
                       disableUnderline: true,
+                      startAdornment:
+                        period === 'before' ? (
+                          <InputAdornment position="start" sx={{ mt: '0 !important', mr: 0.25 }}>
+                            <Typography sx={{ fontWeight: 600, color: 'text.secondary' }}>RPH-</Typography>
+                          </InputAdornment>
+                        ) : undefined,
                       endAdornment: (
                         <>
                           {(loadingList || loadingSlip) && <CircularProgress size={18} />}
