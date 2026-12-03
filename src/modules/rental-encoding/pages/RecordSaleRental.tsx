@@ -8,11 +8,20 @@ import {
 import logo from '../assets/lr-logo.svg'
 import rentLogo from '../assets/rentph-logo.webp'
 import RentalSaleForm from './RentalSaleForm'
+import { encodingClosed, fetchCutoff, longDateTime, timeLeft, type EncodingClosed } from '../lib/cutoff'
 
 type Status = 'checking' | 'valid' | 'invalid' | 'missing' | 'error'
 
 export default function RecordSaleRental() {
   const [token] = useState<string | null>(takeTokenFromUrl)
+  // Encoding is closed for a couple of days after each sales cutoff date.
+  const [closed, setClosed] = useState<EncodingClosed | null | undefined>(undefined)
+  useEffect(() => {
+    if (!token) return
+    fetchCutoff(token)
+      .then((c) => setClosed(encodingClosed(c)))
+      .catch(() => setClosed(null)) // if the cutoff cannot be loaded, encoding stays open
+  }, [token])
   const [status, setStatus] = useState<Status>(token ? 'checking' : 'missing')
 
   useEffect(() => {
@@ -43,7 +52,17 @@ export default function RecordSaleRental() {
       <Box component="main" sx={{ maxWidth: 1040, mx: 'auto', px: { xs: 2, md: 3 }, pt: 4, pb: 12 }}>
         {status === 'checking' && <CircularProgress size={28} />}
         {status === 'error' && <Alert severity="error">Could not reach the authentication API.</Alert>}
-        {status === 'valid' && token && (
+        {status === 'valid' && closed === undefined && <CircularProgress size={28} />}
+        {status === 'valid' && token && closed && (
+          <Paper variant="outlined" sx={{ p: 3, maxWidth: 560, mx: 'auto' }}>
+            <Typography variant="h6" sx={{ fontWeight: 600, mb: 1 }}>Sale encoding is closed</Typography>
+            <Typography color="text.secondary">
+              The sales encoding cutoff was {longDateTime(closed.cutoff)}. Encoding will be back in{' '}
+              {timeLeft(closed.reopensAt)}, on {longDateTime(closed.reopensAt)}.
+            </Typography>
+          </Paper>
+        )}
+        {status === 'valid' && token && closed === null && (
           <RentalSaleForm token={token} />
         )}
         {(status === 'missing' || status === 'invalid') && (
