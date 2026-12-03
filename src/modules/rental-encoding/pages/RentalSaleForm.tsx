@@ -256,8 +256,11 @@ export default function RentalSaleForm({ token }: { token: string }) {
   // Manual entry: no property code / serial number; the agent uploads the slips instead.
   const [manual, setManual] = useState(false)
   const [period, setPeriod] = useState<'before' | 'from'>('from')
-  const [role, setRole] = useState<'listing' | 'tenant'>('listing')
-  const [withPartner, setWithPartner] = useState(false)
+  // Chosen in this order: the transaction first; only a collaboration then asks for the agent's role.
+  const [transaction, setTransaction] = useState<'independent' | 'collaboration' | null>(null)
+  const [pickedRole, setRole] = useState<'listing' | 'tenant' | null>(null)
+  const withPartner = transaction === 'collaboration'
+  const role = withPartner ? pickedRole ?? 'listing' : 'listing'
   const [commissionFiles, setCommissionFiles] = useState<File[]>([])
   const [depositFiles, setDepositFiles] = useState<File[]>([])
   // A manual entry behaves like a slip of the chosen kind: `_kind` picks the endpoint and
@@ -275,6 +278,8 @@ export default function RentalSaleForm({ token }: { token: string }) {
 
   function switchMode(toManual: boolean) {
     setManual(toManual)
+    setTransaction(null)
+    setRole(null)
     if (!toManual) setCodeText('')
     setPeriod((p) => (toManual ? 'before' : p))
     setSelected(null)
@@ -523,6 +528,10 @@ export default function RentalSaleForm({ token }: { token: string }) {
       if (m) out[k] = m
     }
     if (n === 0 && !selected) out.slip = 'Select a property code'
+    if (n === 0 && manual) {
+      if (!transaction) out.transaction = 'Select the type of transaction'
+      else if (withPartner && !pickedRole) out.role = 'Select whether you are the Listing Agent or the Tenant Agent'
+    }
     if (n === 2 && manual) {
       if (!commissionFiles.length) out.commissionFile = 'Upload the rental commission slip'
       if (!depositFiles.length) out.depositFile = 'Upload at least one deposit slip'
@@ -804,31 +813,45 @@ export default function RentalSaleForm({ token }: { token: string }) {
             {manual && (
               <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
                 <Box>
-                  <Typography sx={{ fontSize: 14, fontWeight: 500, mb: 0.75 }}>I am the</Typography>
+                  <Typography sx={{ fontSize: 14, fontWeight: 500, mb: 0.75 }}>
+                    Transaction<Box component="span" sx={{ color: '#f28b30' }}> *</Box>
+                  </Typography>
                   <ToggleButtonGroup
                     exclusive
                     size="small"
                     color="primary"
-                    value={role}
-                    onChange={(_, v: 'listing' | 'tenant' | null) => v && setRole(v)}
+                    value={transaction}
+                    onChange={(_, v: 'independent' | 'collaboration' | null) => {
+                      if (!v) return
+                      setTransaction(v)
+                      if (v === 'independent') setRole(null)
+                    }}
                   >
-                    <ToggleButton value="listing">Listing Agent</ToggleButton>
-                    <ToggleButton value="tenant">Tenant Agent</ToggleButton>
+                    <ToggleButton value="independent">Independent Transaction</ToggleButton>
+                    <ToggleButton value="collaboration">Collaboration Transaction</ToggleButton>
                   </ToggleButtonGroup>
+                  {attempted.has(0) && errs.transaction && (
+                    <Typography sx={{ color: '#c2610a', fontSize: 13, mt: 0.5 }}>{errs.transaction}</Typography>
+                  )}
                 </Box>
-                {role === 'listing' && (
+                {withPartner && (
                   <Box>
-                    <Typography sx={{ fontSize: 14, fontWeight: 500, mb: 0.75 }}>Transaction</Typography>
+                    <Typography sx={{ fontSize: 14, fontWeight: 500, mb: 0.75 }}>
+                      I am the<Box component="span" sx={{ color: '#f28b30' }}> *</Box>
+                    </Typography>
                     <ToggleButtonGroup
                       exclusive
                       size="small"
                       color="primary"
-                      value={withPartner ? 'collaboration' : 'independent'}
-                      onChange={(_, v: string | null) => v && setWithPartner(v === 'collaboration')}
+                      value={pickedRole}
+                      onChange={(_, v: 'listing' | 'tenant' | null) => v && setRole(v)}
                     >
-                      <ToggleButton value="independent">Independent Transaction</ToggleButton>
-                      <ToggleButton value="collaboration">Collaboration Transaction</ToggleButton>
+                      <ToggleButton value="listing">Listing Agent</ToggleButton>
+                      <ToggleButton value="tenant">Tenant Agent</ToggleButton>
                     </ToggleButtonGroup>
+                    {attempted.has(0) && errs.role && (
+                      <Typography sx={{ color: '#c2610a', fontSize: 13, mt: 0.5 }}>{errs.role}</Typography>
+                    )}
                   </Box>
                 )}
               </Box>
