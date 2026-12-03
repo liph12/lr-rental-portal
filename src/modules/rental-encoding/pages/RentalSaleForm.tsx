@@ -4,6 +4,7 @@ import {
   Autocomplete,
   Box,
   Button,
+  ButtonBase,
   CircularProgress,
   Dialog,
   DialogContent,
@@ -14,6 +15,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from '@mui/material'
+import CheckCircleIcon from '@mui/icons-material/CheckCircle'
 import CloudUploadOutlinedIcon from '@mui/icons-material/CloudUploadOutlined'
 import { getDefaultUserRoute } from '../lib/auth'
 import { sendAppreciation, sendRentalCertificate } from '../lib/mail'
@@ -40,7 +42,7 @@ const FIELDS = [
   // Sales details
   'agentName', 'propertyType', 'unitType', 'size', 'commission',
   'reservationDate', 'startDate', 'endDate', 'remarks', 'commissionStatus',
-  'unitNo', 'rate', 'partnerAgent', 'propertyAddress', 'propertyCode',
+  'unitNo', 'rate', 'partnerAgent', 'propertyAddress', 'propertyCode', 'partnerAmount',
   // Client details
   'firstName', 'middleName', 'lastName', 'email', 'birthdate', 'address',
   'gender', 'mobile', 'country',
@@ -119,7 +121,11 @@ function fromSlip(s: Slip): Partial<FormState> {
     propertyType: pick(s, 'property_type'),
     unitType: pick(s, 'property_type') === CONDO_ID ? pick(s, 'property_sub_type') : '',
     size: pick(s, 'size_sqm'),
-    commission: pick(s, 'amount_received'),
+    // With a partner agent the agent receives their own share (`listing_agent_amount` or
+    // `tenant_agent_amount`), not the total (`amount_received`).
+    commission:
+      pick(s, tenant ? 'tenant_agent_amount' : pick(s, 'slip_type') === 'collaboration' ? 'listing_agent_amount' : 'amount_received') ||
+      pick(s, 'amount_received'),
     reservationDate: pick(s, 'date_reported').slice(0, 10),
     remarks: pick(s, 'remarks'),
     rate: pick(s, 'rate_of_rental'),
@@ -255,7 +261,7 @@ export default function RentalSaleForm({ token }: { token: string }) {
   const [picked, setSelected] = useState<Slip | null>(null)
   // Manual entry: no property code / serial number; the agent uploads the slips instead.
   const [manual, setManual] = useState(false)
-  const [period, setPeriod] = useState<'before' | 'from'>('from')
+  const [period, setPeriod] = useState<'before' | 'from' | null>(null)
   // Chosen in this order: the transaction first; only a collaboration then asks for the agent's role.
   const [transaction, setTransaction] = useState<'independent' | 'collaboration' | null>(null)
   const [pickedRole, setRole] = useState<'listing' | 'tenant' | null>(null)
@@ -368,7 +374,7 @@ export default function RentalSaleForm({ token }: { token: string }) {
     }
   }
 
-  const NUMERIC: Key[] = ['size', 'commission', 'rate']
+  const NUMERIC: Key[] = ['size', 'commission', 'rate', 'partnerAmount']
   const withCommas = (v: string) => {
     const [int, dec] = v.split('.')
     return int.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (dec !== undefined ? `.${dec}` : '')
@@ -505,7 +511,7 @@ export default function RentalSaleForm({ token }: { token: string }) {
     n === 0
       ? [...(manual ? ['propertyCode' as Key] : []), 'agentName', 'propertyType', ...(condo ? ['unitType' as Key] : []), 'size', 'unitNo', 'rate',
          'commission', 'reservationDate', 'startDate', 'endDate', 'commissionStatus', 'propertyAddress',
-         ...(needsPartner ? ['partnerAgent' as Key] : [])]
+         ...(needsPartner ? ['partnerAgent' as Key, 'partnerAmount' as Key] : [])]
       : n === 1
         ? [...(PERSON as Key[]), ...(both ? PERSON.map(tKey) : [])]
         : []
@@ -528,7 +534,8 @@ export default function RentalSaleForm({ token }: { token: string }) {
       const m = fieldError(k)
       if (m) out[k] = m
     }
-    if (n === 0 && !manual && !picked) out.slip = 'Select or type a property code'
+    if (n === 0 && !period) out.period = 'Choose when the sale was remitted to continue'
+    else if (n === 0 && !manual && !picked) out.slip = 'Select or type a property code'
     if (n === 0 && manual) {
       if (!transaction) out.transaction = 'Select the type of transaction'
       else if (withPartner && !pickedRole) out.role = 'Select whether you are the Listing Agent or the Tenant Agent'
@@ -557,6 +564,20 @@ export default function RentalSaleForm({ token }: { token: string }) {
     setStep((s) => s + 1)
   }
 
+  function agentAmounts(): Record<string, string> {
+    if (manual) {
+      if (!withPartner) return {} // independent: commission_received alone
+      // Collaboration: both agents' amounts, like a slip carries them.
+      return role === 'tenant'
+        ? { tenant_agent_amount: form.commission, listing_agent_amount: form.partnerAmount }
+        : { listing_agent_amount: form.commission, tenant_agent_amount: form.partnerAmount }
+    }
+    const sd = slipData ?? selected ?? {}
+    const out: Record<string, string> = {}
+    for (const k of ['listing_agent_amount', 'tenant_agent_amount']) if (pick(sd, k)) out[k] = pick(sd, k)
+    return out
+  }
+
   function buildFields(proofs?: { pot: string; deposits: string[] }): SaleFields {
     const tenantSlip = isTenant(selected)
     const slip = selected ?? {}
@@ -575,6 +596,8 @@ export default function RentalSaleForm({ token }: { token: string }) {
       unit_no: form.unitNo,
       rate_of_rental: form.rate,
       commission_received: form.commission,
+      // The two agents' amounts, from the slip (manual entries only know the recording agent's own).
+      ...agentAmounts(),
       reservation_date: form.reservationDate,
       start_date: form.startDate,
       end_date: form.endDate,
@@ -796,21 +819,46 @@ export default function RentalSaleForm({ token }: { token: string }) {
       {step === 0 && (
         <Box sx={{ display: 'grid', gap: 4 }}>
           <Box sx={{ display: 'grid', gap: 2 }}>
-            <ToggleButtonGroup
-              exclusive
-              size="small"
-              color="primary"
-              value={period}
-              onChange={(_, v: 'before' | 'from' | null) => {
-                if (!v) return
-                setPeriod(v)
-                if (v === 'from' && manual) switchMode(false)
-                else if (picked) setCodeText(v === 'before' ? stripPrefix(codeLabel(picked)) : codeLabel(picked))
-              }}
-            >
-              <ToggleButton value="before">Sales remitted before December 1</ToggleButton>
-              <ToggleButton value="from">Sales remitted December 1 onwards</ToggleButton>
-            </ToggleButtonGroup>
+            <Box>
+              <Typography sx={{ fontWeight: 700, fontSize: 18 }}>
+                When was the sale remitted?<Box component="span" sx={{ color: '#f28b30' }}> *</Box>
+              </Typography>
+              <Typography variant="body2" sx={{ color: period ? 'text.secondary' : '#c2610a', fontWeight: period ? 400 : 600, mb: 1.5 }}>
+                {period ? 'You can change this at any time.' : 'Click one of the two buttons below to continue.'}
+              </Typography>
+              <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0, 1fr))' } }}>
+                {([
+                  ['before', 'Before December 1', 'Sales remitted before December 1, 2026. Pick the property code from the list, or type it in if it is not there.'],
+                  ['from', 'December 1 onwards', 'Sales remitted on or after December 1, 2026. Pick the property code from the list.'],
+                ] as const).map(([value, title, text]) => {
+                  const on = period === value
+                  return (
+                    <ButtonBase
+                      key={value}
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => {
+                        setPeriod(value)
+                        if (value === 'from' && manual) switchMode(false)
+                        else if (picked) setCodeText(value === 'before' ? stripPrefix(codeLabel(picked)) : codeLabel(picked))
+                      }}
+                      sx={{
+                        display: 'block', textAlign: 'left', p: 2.5, borderRadius: 3, border: '2px solid',
+                        borderColor: on ? 'primary.main' : errs.period ? '#f28b30' : '#c3cad6',
+                        bgcolor: on ? 'rgba(13,59,158,.06)' : errs.period ? '#fff1e2' : '#fff',
+                      }}
+                    >
+                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                        <Typography sx={{ fontWeight: 700, fontSize: 18, color: on ? 'primary.main' : 'text.primary' }}>{title}</Typography>
+                        {on ? <CheckCircleIcon color="primary" /> : <Box sx={{ width: 24, height: 24, borderRadius: '50%', border: '2px solid #c3cad6' }} />}
+                      </Box>
+                      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{text}</Typography>
+                    </ButtonBase>
+                  )
+                })}
+              </Box>
+              {errs.period && <Typography sx={{ color: '#c2610a', fontSize: 13, mt: 1 }}>{errs.period}</Typography>}
+            </Box>
             {period === 'before' && !picked && (
               <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
                 <Box>
@@ -858,6 +906,7 @@ export default function RentalSaleForm({ token }: { token: string }) {
               </Box>
             )}
           </Box>
+          {period && (<>
           <Box sx={{ maxWidth: 520 }}>
             <Typography sx={{ fontSize: 14, fontWeight: 500, mb: 0.75 }}>
               Property code<Box component="span" sx={{ color: '#f28b30' }}> *</Box>
@@ -980,6 +1029,7 @@ export default function RentalSaleForm({ token }: { token: string }) {
             })}
             {(locked.has('partnerAgent') || needsPartner) &&
               bind('partnerAgent', pickedRole === 'tenant' && needsPartner ? 'Partner Agent (Listing Agent)' : 'Partner Agent')}
+            {needsPartner && bind('partnerAmount', 'Partner Agent Commission Amount')}
           </Grid>
           <Box sx={{ display: 'grid', gap: 2 }}>
             <Box>
@@ -1017,6 +1067,7 @@ export default function RentalSaleForm({ token }: { token: string }) {
           </Box>
           {bind('propertyAddress', 'Property Address', { multiline: true, minRows: 2 })}
           {bind('remarks', 'Remarks / Notes', { multiline: true, minRows: 3 })}
+          </>)}
         </Box>
       )}
 
