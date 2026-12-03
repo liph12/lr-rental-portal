@@ -265,7 +265,8 @@ export default function RentalSaleForm({ token }: { token: string }) {
   const [depositFiles, setDepositFiles] = useState<File[]>([])
   // A manual entry behaves like a slip of the chosen kind: `_kind` picks the endpoint and
   // `tenant_agent_kind` ("member" = partner agent, owner details only; "none" = solo) the form blocks.
-  const selected: Slip | null = manual
+  const synthetic = !picked && period === 'before' && (manual || transaction !== null)
+  const selected: Slip | null = synthetic
     ? {
         _kind: role,
         slip_type: role === 'tenant' || withPartner ? 'collaboration' : 'single',
@@ -274,7 +275,7 @@ export default function RentalSaleForm({ token }: { token: string }) {
     : picked
   // The property code box: pick a slip from the dropdown or (before December 1) type a code.
   const [codeText, setCodeText] = useState('')
-  const needsPartner = manual && (role === 'tenant' || withPartner)
+  const needsPartner = synthetic && (role === 'tenant' || withPartner)
 
   function switchMode(toManual: boolean) {
     setManual(toManual)
@@ -525,7 +526,7 @@ export default function RentalSaleForm({ token }: { token: string }) {
       const m = fieldError(k)
       if (m) out[k] = m
     }
-    if (n === 0 && !selected) out.slip = 'Select a property code'
+    if (n === 0 && (!selected || (!manual && !picked))) out.slip = 'Select or type a property code'
     if (n === 0 && manual) {
       if (!transaction) out.transaction = 'Select the type of transaction'
       else if (withPartner && !pickedRole) out.role = 'Select whether you are the Listing Agent or the Tenant Agent'
@@ -976,7 +977,7 @@ export default function RentalSaleForm({ token }: { token: string }) {
               ...(manual && !errs.reservationDate ? { helperText: 'Before December 1, 2026' } : {}),
             })}
             {(locked.has('partnerAgent') || needsPartner) &&
-              bind('partnerAgent', role === 'tenant' && manual ? 'Partner Agent (Listing Agent)' : 'Partner Agent')}
+              bind('partnerAgent', role === 'tenant' && synthetic ? 'Partner Agent (Listing Agent)' : 'Partner Agent')}
           </Grid>
           <Box sx={{ display: 'grid', gap: 2 }}>
             <Box>
