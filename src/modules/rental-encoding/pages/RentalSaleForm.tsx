@@ -278,8 +278,6 @@ export default function RentalSaleForm({ token }: { token: string }) {
 
   function switchMode(toManual: boolean) {
     setManual(toManual)
-    setTransaction(null)
-    setRole(null)
     if (!toManual) setCodeText('')
     setPeriod((p) => (toManual ? 'before' : p))
     setSelected(null)
@@ -810,7 +808,7 @@ export default function RentalSaleForm({ token }: { token: string }) {
               <ToggleButton value="before">Sales remitted before December 1</ToggleButton>
               <ToggleButton value="from">Sales remitted December 1 onwards</ToggleButton>
             </ToggleButtonGroup>
-            {manual && (
+            {period === 'before' && !picked && (
               <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
                 <Box>
                   <Typography sx={{ fontSize: 14, fontWeight: 500, mb: 0.75 }}>
