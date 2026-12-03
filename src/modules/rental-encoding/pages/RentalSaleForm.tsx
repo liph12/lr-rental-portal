@@ -9,11 +9,14 @@ import {
   DialogContent,
   MenuItem,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Typography,
 } from '@mui/material'
 import CloudUploadOutlinedIcon from '@mui/icons-material/CloudUploadOutlined'
 import { getDefaultUserRoute } from '../lib/auth'
 import { sendAppreciation, sendRentalCertificate } from '../lib/mail'
+import FilePicker from '../components/FilePicker'
 import CommissionSlip from '../components/CommissionSlip'
 import { COUNTRIES, DEFAULT_COUNTRY } from '../lib/countries'
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined'
@@ -27,6 +30,7 @@ import {
   fetchCommSlips,
   markPropertyRented,
   storeSale,
+  uploadFiles,
   type SaleFields,
   type Slip,
 } from '../lib/api'
@@ -35,7 +39,7 @@ const FIELDS = [
   // Sales details
   'agentName', 'propertyType', 'unitType', 'size', 'commission',
   'reservationDate', 'startDate', 'endDate', 'remarks', 'commissionStatus',
-  'unitNo', 'rate', 'partnerAgent', 'propertyAddress',
+  'unitNo', 'rate', 'partnerAgent', 'propertyAddress', 'propertyCode',
   // Client details
   'firstName', 'middleName', 'lastName', 'email', 'birthdate', 'address',
   'gender', 'mobile', 'country',
@@ -236,6 +240,10 @@ function hasSalesReport(s: Slip): boolean {
   return mine ? reports.some((r) => String(r.agentid) === mine) : true
 }
 
+/** Sales remitted before December 1, 2026 may be entered manually (typed property code); from
+ *  December 1 onwards the property code must come from the dropdown. */
+const MANUAL_MAX_DATE = '2026-11-30'
+
 const optKey = (o: Slip) => `${pick(o, '_kind')}:${pick(o, 'serial_no')}`
 
 export default function RentalSaleForm({ token }: { token: string }) {
@@ -243,7 +251,40 @@ export default function RentalSaleForm({ token }: { token: string }) {
   const [loadingList, setLoadingList] = useState(true)
   const [loadingSlip, setLoadingSlip] = useState(false)
   const [error, setError] = useState('')
-  const [selected, setSelected] = useState<Slip | null>(null)
+  const [picked, setSelected] = useState<Slip | null>(null)
+  // Manual entry: no property code / serial number; the agent uploads the slips instead.
+  const [manual, setManual] = useState(false)
+  const [period, setPeriod] = useState<'before' | 'from'>('from')
+  const [role, setRole] = useState<'listing' | 'tenant'>('listing')
+  const [withPartner, setWithPartner] = useState(false)
+  const [commissionFiles, setCommissionFiles] = useState<File[]>([])
+  const [depositFiles, setDepositFiles] = useState<File[]>([])
+  // A manual entry behaves like a slip of the chosen kind: `_kind` picks the endpoint and
+  // `tenant_agent_kind` ("member" = partner agent, owner details only; "none" = solo) the form blocks.
+  const selected: Slip | null = manual
+    ? {
+        _kind: role,
+        slip_type: role === 'tenant' || withPartner ? 'collaboration' : 'single',
+        tenant_agent_kind: role === 'tenant' || withPartner ? 'member' : 'none',
+      }
+    : picked
+  // The property code box: pick a slip from the dropdown or (before December 1) type a code.
+  const [codeText, setCodeText] = useState('')
+  const needsPartner = manual && (role === 'tenant' || withPartner)
+
+  function switchMode(toManual: boolean) {
+    setManual(toManual)
+    if (!toManual) setCodeText('')
+    setPeriod((p) => (toManual ? 'before' : p))
+    setSelected(null)
+    setSlipData(null)
+    setForm(emptyForm())
+    setLocked(new Set())
+    setAttempted(new Set())
+    setCommissionFiles([])
+    setDepositFiles([])
+    setError('')
+  }
   const [form, setForm] = useState<FormState>(emptyForm)
   const [locked, setLocked] = useState<Set<Key>>(new Set())
   const [step, setStep] = useState(0)
@@ -273,6 +314,22 @@ export default function RentalSaleForm({ token }: { token: string }) {
       .finally(() => !cancelled && setLoadingList(false))
     return () => { cancelled = true }
   }, [token])
+
+  const codeLabel = (o: Slip) => `${pick(o, 'property_code')} (${pick(o, 'serial_no')})`
+
+  /** Typing in the property code box: a code that is not picked from the list is a manual entry. */
+  function typeCode(text: string) {
+    setCodeText(text)
+    if (!text.trim()) return switchMode(false)
+    if (period === 'before') {
+      if (!manual) switchMode(true)
+      setCodeText(text)
+      setForm((f) => ({ ...f, propertyCode: text }))
+    } else if (picked) {
+      switchMode(false)
+      setCodeText(text)
+    }
+  }
 
   async function onSelect(slip: Slip | null) {
     setSelected(slip)
@@ -436,8 +493,9 @@ export default function RentalSaleForm({ token }: { token: string }) {
    *  only remarks and the middle names are optional. */
   const requiredFor = (n: number): Key[] =>
     n === 0
-      ? ['agentName', 'propertyType', ...(condo ? ['unitType' as Key] : []), 'size', 'unitNo', 'rate',
-         'commission', 'reservationDate', 'startDate', 'endDate', 'commissionStatus', 'propertyAddress']
+      ? [...(manual ? ['propertyCode' as Key] : []), 'agentName', 'propertyType', ...(condo ? ['unitType' as Key] : []), 'size', 'unitNo', 'rate',
+         'commission', 'reservationDate', 'startDate', 'endDate', 'commissionStatus', 'propertyAddress',
+         ...(needsPartner ? ['partnerAgent' as Key] : [])]
       : n === 1
         ? [...(PERSON as Key[]), ...(both ? PERSON.map(tKey) : [])]
         : []
@@ -448,6 +506,8 @@ export default function RentalSaleForm({ token }: { token: string }) {
     if ((k === 'email' || k === 'tEmail') && !/^\S+@\S+\.\S+$/.test(v)) return 'Enter a valid email address'
     if ((k === 'mobile' || k === 'tMobile') && v.replace(/\D/g, '').length < 7) return 'Enter a valid mobile number'
     if ((k === 'birthdate' || k === 'tBirthdate') && v > todayIso()) return 'Birthdate cannot be in the future'
+    if (manual && k === 'reservationDate' && v > MANUAL_MAX_DATE)
+      return 'Manually entered sales must be remitted before December 1, 2026'
     if (k === 'endDate' && form.startDate && v < form.startDate) return 'End date must be on or after the start date'
     return ''
   }
@@ -459,6 +519,10 @@ export default function RentalSaleForm({ token }: { token: string }) {
       if (m) out[k] = m
     }
     if (n === 0 && !selected) out.slip = 'Select a property code'
+    if (n === 2 && manual) {
+      if (!commissionFiles.length) out.commissionFile = 'Upload the rental commission slip'
+      if (!depositFiles.length) out.depositFile = 'Upload at least one deposit slip'
+    }
     return out
   }
   const required = requiredFor(step)
@@ -479,14 +543,15 @@ export default function RentalSaleForm({ token }: { token: string }) {
     setStep((s) => s + 1)
   }
 
-  function buildFields(): SaleFields {
+  function buildFields(proofs?: { pot: string; deposits: string[] }): SaleFields {
     const tenantSlip = isTenant(selected)
     const slip = selected ?? {}
     const fields: SaleFields = {
       // Database auto-increment id of the remittance slip row (the `id` in the slip payload).
-      remittance_slip_id: pick(slipData ?? slip, 'id'),
-      serial_no: pick(slip, 'serial_no'),
-      property_code: pick(slip, 'property_code'),
+      // Manual entries have no slip row or serial number (null); the property code is the one typed in.
+      remittance_slip_id: manual ? null : pick(slipData ?? slip, 'id'),
+      serial_no: manual ? null : pick(slip, 'serial_no'),
+      property_code: manual ? form.propertyCode.trim() : pick(slip, 'property_code'),
       slip_type: tenantSlip ? 'tenant_agent' : 'listing_agent',
       agent_name: form.agentName,
       ...(form.partnerAgent ? { partner_agent: form.partnerAgent } : {}),
@@ -503,9 +568,9 @@ export default function RentalSaleForm({ token }: { token: string }) {
       property_address: form.propertyAddress,
       remarks: form.remarks,
       // Full URLs of the deposit slip photo(s), already part of the slip data (empty list if none yet).
-      proof_of_transaction: depositSlips(slipData),
+      proof_of_transaction: proofs ? proofs.deposits : depositSlips(slipData),
       // Full URL of the generated commission slip image.
-      pot_link: pick(slipData ?? {}, 'pot_link'),
+      pot_link: proofs ? proofs.pot : pick(slipData ?? {}, 'pot_link'),
     }
     const person = (prefix: string, key: (n: string) => Key) => {
       for (const [n, snake] of [
@@ -529,7 +594,18 @@ export default function RentalSaleForm({ token }: { token: string }) {
         return showFirstError()
       }
     }
-    const fields = buildFields()
+    let proofs: { pot: string; deposits: string[] } | undefined
+    if (manual) {
+      setUpload({ phase: 'saving', error: '', warning: '', request: '', json: '', rented: '' })
+      try {
+        const [pot] = await uploadFiles(commissionFiles, token)
+        proofs = { pot, deposits: await uploadFiles(depositFiles, token) }
+      } catch (e) {
+        setUpload({ phase: 'done', error: (e as Error).message, warning: '', request: '', json: '', rented: '' })
+        return
+      }
+    }
+    const fields = buildFields(proofs)
     const kind = isTenant(selected) ? 'tenant' : both ? 'solo' : 'listing'
     const request = describeRequest(kind, fields, token)
     const json = JSON.stringify(fields, null, 2)
@@ -545,6 +621,12 @@ export default function RentalSaleForm({ token }: { token: string }) {
           phase: 'done', json, request: saleText, rented: '', warning: '',
           error: `Saving the sale failed (HTTP ${sale.status}).`,
         })
+        return
+      }
+
+      if (manual) {
+        // No property code: nothing to mark as Rented, and no certificate/appreciation emails.
+        setUpload({ phase: 'done', error: '', warning: '', request: saleText, json, rented: '' })
         return
       }
 
@@ -663,6 +745,8 @@ export default function RentalSaleForm({ token }: { token: string }) {
     setForm(emptyForm())
     setLocked(new Set())
     setAttempted(new Set())
+    setCommissionFiles([])
+    setDepositFiles([])
     setError('')
     setStep(0)
     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -672,7 +756,7 @@ export default function RentalSaleForm({ token }: { token: string }) {
   const submitted = upload?.phase === 'done' && !upload.error
   useEffect(() => {
     if (!submitted) return
-    if (remaining > 0) recordAnother()
+    if (remaining > 0 && !manual) recordAnother()
     else window.location.assign(getDefaultUserRoute())
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [submitted])
@@ -697,18 +781,68 @@ export default function RentalSaleForm({ token }: { token: string }) {
 
       {step === 0 && (
         <Box sx={{ display: 'grid', gap: 4 }}>
+          <Box sx={{ display: 'grid', gap: 2 }}>
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              color="primary"
+              value={period}
+              onChange={(_, v: 'before' | 'from' | null) => {
+                if (!v) return
+                setPeriod(v)
+                if (v === 'from' && manual) switchMode(false)
+              }}
+            >
+              <ToggleButton value="before">Sales remitted before December 1</ToggleButton>
+              <ToggleButton value="from">Sales remitted December 1 onwards</ToggleButton>
+            </ToggleButtonGroup>
+            {manual && (
+              <Box>
+                <Typography sx={{ fontSize: 14, fontWeight: 500, mb: 0.75 }}>I am the</Typography>
+                <ToggleButtonGroup
+                  exclusive
+                  size="small"
+                  color="primary"
+                  value={role === 'tenant' ? 'tenant' : withPartner ? 'listing-partner' : 'listing'}
+                  onChange={(_, v: string | null) => {
+                    if (!v) return
+                    setRole(v === 'tenant' ? 'tenant' : 'listing')
+                    setWithPartner(v === 'listing-partner')
+                  }}
+                >
+                  <ToggleButton value="listing">Listing agent</ToggleButton>
+                  <ToggleButton value="listing-partner">Listing agent with partner agent</ToggleButton>
+                  <ToggleButton value="tenant">Tenant agent</ToggleButton>
+                </ToggleButtonGroup>
+              </Box>
+            )}
+          </Box>
           <Box sx={{ maxWidth: 520 }}>
             <Typography sx={{ fontSize: 14, fontWeight: 500, mb: 0.75 }}>
               Property code<Box component="span" sx={{ color: '#f28b30' }}> *</Box>
             </Typography>
-            <Autocomplete<Slip>
+            <Autocomplete<Slip, false, false, boolean>
+              freeSolo={period === 'before'}
+              clearOnBlur={false}
               options={slips.filter((s) => !hasSalesReport(s))}
-              value={selected}
+              value={null}
+              inputValue={codeText}
               loading={loadingList}
-              onChange={(_, v) => void onSelect(v)}
-              getOptionLabel={(o) => `${pick(o, 'property_code')} (${pick(o, 'serial_no')})`}
-              isOptionEqualToValue={(a, b) => optKey(a) === optKey(b)}
-              getOptionKey={optKey}
+              onInputChange={(_, text, reason) => {
+                if (reason === 'input') typeCode(text)
+                else if (reason === 'clear') switchMode(false)
+                else setCodeText(text)
+              }}
+              onChange={(_, v) => {
+                if (v && typeof v !== 'string') {
+                  if (manual) switchMode(false)
+                  setCodeText(codeLabel(v))
+                  void onSelect(v)
+                }
+              }}
+              getOptionLabel={(o) => (typeof o === 'string' ? o : codeLabel(o))}
+              isOptionEqualToValue={(a, b) => typeof b !== 'string' && optKey(a) === optKey(b)}
+              getOptionKey={(o) => (typeof o === 'string' ? o : optKey(o))}
               groupBy={(o) => (isTenant(o) ? 'Tenant agent slips' : 'Listing agent slips')}
               renderOption={({ key, ...props }, o) => (
                 <li key={key} {...props}>
@@ -727,9 +861,13 @@ export default function RentalSaleForm({ token }: { token: string }) {
                   {...params}
                   variant="filled"
                   hiddenLabel
-                  placeholder="Search by property code or serial no."
-                  error={!!errs.slip}
-                  helperText={errs.slip}
+                  placeholder={
+                    period === 'before'
+                      ? 'Search, or type a property code'
+                      : 'Search by property code or serial no.'
+                  }
+                  error={!!(errs.slip || errs.propertyCode)}
+                  helperText={errs.slip || errs.propertyCode}
                   slotProps={{
                     input: {
                       ...params.InputProps,
@@ -745,9 +883,9 @@ export default function RentalSaleForm({ token }: { token: string }) {
                   sx={{
                     '& .MuiFilledInput-root': {
                       borderRadius: 2, bgcolor: '#eceef3',
-                      ...(errs.slip ? { bgcolor: '#fff1e2', boxShadow: '0 0 0 2px #f28b30' } : {}),
+                      ...(errs.slip || errs.propertyCode ? { bgcolor: '#fff1e2', boxShadow: '0 0 0 2px #f28b30' } : {}),
                     },
-                    '& .MuiFormHelperText-root': { ml: 0, color: errs.slip ? '#c2610a' : undefined },
+                    '& .MuiFormHelperText-root': { ml: 0, color: errs.slip || errs.propertyCode ? '#c2610a' : undefined },
                   }}
                 />
               )}
@@ -785,8 +923,16 @@ export default function RentalSaleForm({ token }: { token: string }) {
                 <MenuItem key={o} value={o}>{o}</MenuItem>
               )),
             })}
-            {bind('reservationDate', 'Remittance Date', { type: 'date', slotProps: { input: { readOnly: locked.has('reservationDate'), disableUnderline: true } } })}
-            {locked.has('partnerAgent') && bind('partnerAgent', 'Partner Agent')}
+            {bind('reservationDate', 'Remittance Date', {
+              type: 'date',
+              slotProps: {
+                input: { readOnly: locked.has('reservationDate'), disableUnderline: true },
+                htmlInput: manual ? { max: MANUAL_MAX_DATE } : undefined,
+              },
+              ...(manual && !errs.reservationDate ? { helperText: 'Before December 1, 2026' } : {}),
+            })}
+            {(locked.has('partnerAgent') || needsPartner) &&
+              bind('partnerAgent', role === 'tenant' && manual ? 'Partner Agent (Listing Agent)' : 'Partner Agent')}
           </Grid>
           <Box sx={{ display: 'grid', gap: 2 }}>
             <Box>
@@ -834,7 +980,27 @@ export default function RentalSaleForm({ token }: { token: string }) {
         </Box>
       )}
 
-      {step === 2 && slipData && (
+      {step === 2 && manual && (
+        <Box sx={{ display: 'grid', gap: 4, maxWidth: 640 }}>
+          <FilePicker
+            label="Rental Commission Slip"
+            hint="Upload the rental commission slip (image or PDF)."
+            files={commissionFiles}
+            onChange={setCommissionFiles}
+            error={attempted.has(2) ? errorsFor(2).commissionFile : undefined}
+          />
+          <FilePicker
+            label="Deposit Slip"
+            hint="Upload one or more deposit slip photos (image or PDF)."
+            multiple
+            files={depositFiles}
+            onChange={setDepositFiles}
+            error={attempted.has(2) ? errorsFor(2).depositFile : undefined}
+          />
+        </Box>
+      )}
+
+      {step === 2 && !manual && slipData && (
         <Box sx={{
           display: 'grid', gap: 4, alignItems: 'start',
           gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 520px) minmax(0, 1fr)' },

@@ -47,6 +47,34 @@ export interface UploadResult {
   body: string
 }
 
+// ---- File upload (manual entries) -------------------------------------------------------------
+
+export const UPLOAD_URL = 'https://api.leuteriorealty.com/lr/v2/public/api/upload-files'
+const S3_BASE = 'https://filipinohomes123.s3.ap-southeast-1.amazonaws.com/'
+
+/** The upload API returns what the S3 handler gave back: a full URL, or a path/file name in the bucket. */
+function toFileUrl(v: unknown): string {
+  const s = String(v ?? '').trim()
+  if (/^https?:\/\//i.test(s)) return s
+  const path = s.replace(/^\/+/, '')
+  return S3_BASE + (path.includes('/') ? path : `lr-rental-report/files/${path}`)
+}
+
+/** POST /upload-files (multipart `files[]`); resolves to one URL per file, in the same order. */
+export async function uploadFiles(files: File[], token: string): Promise<string[]> {
+  const body = new FormData()
+  files.forEach((f) => body.append('files[]', f))
+  const res = await fetch(UPLOAD_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+    body,
+  })
+  if (!res.ok) throw new Error(`File upload failed (HTTP ${res.status})`)
+  const paths: unknown = await res.json()
+  if (!Array.isArray(paths) || paths.length !== files.length) throw new Error('File upload returned an unexpected response')
+  return paths.map(toFileUrl)
+}
+
 // ---- Record-sale submission ------------------------------------------------------------
 
 /** Where a sale is posted, by the kind of commission slip it was recorded from. */
@@ -60,7 +88,7 @@ export const SALE_URLS: Record<SaleRoute, string> = {
 }
 
 /** Sale payload: strings, plus `proof_of_transaction` which is a list of file URLs. */
-export type SaleFields = Record<string, string | string[]>
+export type SaleFields = Record<string, string | string[] | null>
 
 export async function storeSale(
   kind: SaleRoute,
