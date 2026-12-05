@@ -1,16 +1,16 @@
 const CUTOFF_URL = 'https://leuteriorealty.com/api/latest-sale-cutoff'
 
-/** Encoding stays closed for this many days after the cutoff, then opens again. */
+/** Encoding stays closed for this many days after the cutoff date, then opens again. */
 export const CLOSED_DAYS = 2
 
 export interface EncodingClosed {
-  /** The cutoff moment that closed encoding. */
-  cutoff: Date
-  /** When encoding opens again. */
-  reopensAt: Date
+  /** The cutoff date, YYYY-MM-DD. */
+  cutoff: string
+  /** First day encoding is open again, YYYY-MM-DD. */
+  reopensOn: string
+  /** Whole days from today until it reopens. */
+  daysLeft: number
 }
-
-interface Cutoff { date: string; time: string }
 
 /** A value from `{ key }`, `{ data: { key } }`, `{ settings: { key } }` or a list of `{ key|name, value }` rows. */
 function setting(json: unknown, key: string): string {
@@ -26,54 +26,35 @@ function setting(json: unknown, key: string): string {
   return v === undefined || v === null ? '' : String(v).trim()
 }
 
-export async function fetchCutoff(token: string): Promise<Cutoff> {
+/** The cutoff date (YYYY-MM-DD) from `cut_off_date`; any time part ("2026-12-03 17:00") is ignored. */
+export async function fetchCutoff(token: string): Promise<string> {
   const res = await fetch(CUTOFF_URL, {
     headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
   })
   if (!res.ok) throw new Error(`Request failed (${res.status})`)
-  const json = await res.json()
-  return { date: setting(json, 'cut_off_date'), time: setting(json, 'cut_off_time') }
+  return setting(await res.json(), 'cut_off_date').slice(0, 10)
 }
 
-/** "17:00", "17:00:00" or "5:00 PM" -> "17:00:00". */
-function normalizeTime(t: string): string {
-  const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(t.trim())
-  if (!m) return ''
-  let h = Number(m[1])
-  const pm = m[4]?.toLowerCase()
-  if (pm === 'pm' && h < 12) h += 12
-  if (pm === 'am' && h === 12) h = 0
-  return `${String(h).padStart(2, '0')}:${m[2]}:${m[3] ?? '00'}`
-}
+const DAY = 86_400_000
+const utc = (d: string) => Date.parse(`${d}T00:00:00Z`)
+const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+
+/** Today in the Philippines as YYYY-MM-DD. */
+export const todayPH = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' })
 
 /**
- * The cutoff is a Philippine Time (Asia/Manila, UTC+8, no DST) date and time. From that moment
- * encoding is closed for CLOSED_DAYS days. Null when encoding is open or the settings are unusable.
+ * Date only, no time of day: encoding is closed on the CLOSED_DAYS days after the cutoff date
+ * (cutoff on the 3rd: closed on the 4th and 5th, open again on the 6th). Null when open.
  */
-export function encodingClosed(c: Cutoff, now = new Date()): EncodingClosed | null {
-  // `cut_off_date` may already carry the time ("2026-12-03 17:00"); `cut_off_time` ("5:00 PM") is the fallback.
-  const date = c.date.slice(0, 10)
-  const time = normalizeTime(/\d{1,2}:\d{2}/.test(c.date.slice(10)) ? c.date.slice(10) : c.time)
-  if (!time || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null
-  const cutoff = new Date(`${date}T${time}+08:00`)
-  if (Number.isNaN(cutoff.getTime())) return null
-  const reopensAt = new Date(cutoff.getTime() + CLOSED_DAYS * 86_400_000)
-  return now >= cutoff && now < reopensAt ? { cutoff, reopensAt } : null
+export function encodingClosed(cutoff: string, today = todayPH()): EncodingClosed | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cutoff)) return null
+  const now = utc(today)
+  const reopens = utc(cutoff) + (CLOSED_DAYS + 1) * DAY
+  if (now > utc(cutoff) && now < reopens) {
+    return { cutoff, reopensOn: iso(reopens), daysLeft: Math.round((reopens - now) / DAY) }
+  }
+  return null
 }
 
-const PH = 'Asia/Manila'
-export const longDateTime = (d: Date) =>
-  d.toLocaleString('en-US', {
-    timeZone: PH, year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit',
-  }) + ' (PH time)'
-
-/** "1 day 4 hours", "3 hours", "20 minutes". */
-export function timeLeft(until: Date, now = new Date()): string {
-  const mins = Math.max(1, Math.ceil((until.getTime() - now.getTime()) / 60_000))
-  const days = Math.floor(mins / 1440)
-  const hours = Math.floor((mins % 1440) / 60)
-  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
-  if (days) return hours ? `${plural(days, 'day')} ${plural(hours, 'hour')}` : plural(days, 'day')
-  if (hours) return plural(hours, 'hour')
-  return plural(mins % 60 || mins, 'minute')
-}
+export const longDate = (d: string) =>
+  new Date(`${d}T00:00:00Z`).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })

@@ -8,7 +8,7 @@ import {
 import logo from '../assets/lr-logo.svg'
 import rentLogo from '../assets/rentph-logo.webp'
 import RentalSaleForm from './RentalSaleForm'
-import { encodingClosed, fetchCutoff, longDateTime, timeLeft, type EncodingClosed } from '../lib/cutoff'
+import { encodingClosed, fetchCutoff, longDate, type EncodingClosed } from '../lib/cutoff'
 
 type Status = 'checking' | 'valid' | 'invalid' | 'missing' | 'error'
 
@@ -57,8 +57,8 @@ export default function RecordSaleRental() {
           <Paper variant="outlined" sx={{ p: 3, maxWidth: 560, mx: 'auto' }}>
             <Typography variant="h6" sx={{ fontWeight: 600, mb: 1 }}>Sale encoding is closed</Typography>
             <Typography color="text.secondary">
-              The sales encoding cutoff was {longDateTime(closed.cutoff)}. Encoding will be back in{' '}
-              {timeLeft(closed.reopensAt)}, on {longDateTime(closed.reopensAt)}.
+              The sales encoding cutoff was {longDate(closed.cutoff)}. Encoding will be back in{' '}
+              {closed.daysLeft} day{closed.daysLeft === 1 ? '' : 's'}, on {longDate(closed.reopensOn)}.
             </Typography>
           </Paper>
         )}
