@@ -250,6 +250,7 @@ function hasSalesReport(s: Slip): boolean {
 /** Sales remitted before December 1, 2026 may be entered manually (typed property code); from
  *  December 1 onwards the property code must come from the dropdown. */
 const MANUAL_MAX_DATE = '2026-11-30'
+const FROM_MIN_DATE = '2026-12-01'
 
 const optKey = (o: Slip) => `${pick(o, '_kind')}:${pick(o, 'serial_no')}`
 
@@ -522,8 +523,11 @@ export default function RentalSaleForm({ token }: { token: string }) {
     if ((k === 'email' || k === 'tEmail') && !/^\S+@\S+\.\S+$/.test(v)) return 'Enter a valid email address'
     if ((k === 'mobile' || k === 'tMobile') && v.replace(/\D/g, '').length < 7) return 'Enter a valid mobile number'
     if ((k === 'birthdate' || k === 'tBirthdate') && v > todayIso()) return 'Birthdate cannot be in the future'
-    if (manual && k === 'reservationDate' && v > MANUAL_MAX_DATE)
-      return 'Manually entered sales must be remitted before December 1, 2026'
+    // The remittance date must match the period chosen at the top (slips included).
+    if (k === 'reservationDate' && period === 'before' && v > MANUAL_MAX_DATE)
+      return 'This remittance date is December 1, 2026 or later. Choose "December 1 onwards" at the top.'
+    if (k === 'reservationDate' && period === 'from' && v < FROM_MIN_DATE)
+      return 'This remittance date is before December 1, 2026. Choose "Before December 1" at the top.'
     if (k === 'endDate' && form.startDate && v < form.startDate) return 'End date must be on or after the start date'
     return ''
   }
@@ -1023,9 +1027,12 @@ export default function RentalSaleForm({ token }: { token: string }) {
               type: 'date',
               slotProps: {
                 input: { readOnly: locked.has('reservationDate'), disableUnderline: true },
-                htmlInput: manual ? { max: MANUAL_MAX_DATE } : undefined,
+                htmlInput:
+                  period === 'before' ? { max: MANUAL_MAX_DATE } : period === 'from' ? { min: FROM_MIN_DATE } : undefined,
               },
-              ...(manual && !errs.reservationDate ? { helperText: 'Before December 1, 2026' } : {}),
+              ...(!locked.has('reservationDate') && !errs.reservationDate && period
+                ? { helperText: period === 'before' ? 'Before December 1, 2026' : 'December 1, 2026 onwards' }
+                : {}),
             })}
             {(locked.has('partnerAgent') || needsPartner) &&
               bind('partnerAgent', pickedRole === 'tenant' && needsPartner ? 'Partner Agent (Listing Agent)' : 'Partner Agent')}
