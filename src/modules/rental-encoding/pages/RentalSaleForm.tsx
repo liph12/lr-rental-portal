@@ -126,7 +126,7 @@ function fromSlip(s: Slip): Partial<FormState> {
     commission:
       pick(s, tenant ? 'tenant_agent_amount' : pick(s, 'slip_type') === 'collaboration' ? 'listing_agent_amount' : 'amount_received') ||
       pick(s, 'amount_received'),
-    reservationDate: pick(s, 'date_reported').slice(0, 10),
+    reservationDate: pick(s, 'date_remitted').slice(0, 10),
     remarks: pick(s, 'remarks'),
     rate: pick(s, 'rate_of_rental'),
     firstName: cut > 0 ? name.slice(0, cut) : name,
@@ -945,7 +945,7 @@ export default function RentalSaleForm({ token }: { token: string }) {
                     <Typography variant="caption" color="text.secondary">
                       Serial {pick(o, 'serial_no')}
                       {pick(o, 'property_sub_type') && ` · ${pick(o, 'property_sub_type')}`}
-                      {pick(o, 'date_reported') && ` · ${pick(o, 'date_reported')}`}
+                      {pick(o, 'date_remitted') && ` · ${pick(o, 'date_remitted')}`}
                     </Typography>
                   </Box>
                 </li>
